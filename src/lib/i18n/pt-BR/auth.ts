@@ -18,6 +18,8 @@ export const auth: Catalog['auth'] = {
   taglineAfter: '.',
   taglineSignin: 'Entre para acessar seus canvases.',
   taglineSignup: 'Crie sua conta para começar a desenhar.',
+  portaPausar: 'Pausar a cena',
+  portaTocar: 'Tocar a cena',
 
   signInWith: 'Entrar com {provider}',
   signUpWith: 'Criar conta com {provider}',

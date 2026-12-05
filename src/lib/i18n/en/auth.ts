@@ -20,6 +20,9 @@ export const auth = {
   taglineAfter: '.',
   taglineSignin: 'Sign in to your canvases.',
   taglineSignup: 'Sign up to start designing.',
+  /* N3XUS: the login door's pause control (src/components/Porta.tsx) */
+  portaPausar: 'Pause the scene',
+  portaTocar: 'Play the scene',
 
   signInWith: 'Sign in with {provider}',
   signUpWith: 'Sign up with {provider}',

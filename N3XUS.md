@@ -13,6 +13,10 @@ cumprir a AGPL (o código da versão que roda em https://design.n3xus.dev fica a
 - E-mails: pt-BR e HTML no padrão visual N3XUS (`server/n3xMail.ts`, `server/n3xMailLayout.ts`).
 - Só convidados: com `SIGNUP_EMAIL_DOMAINS`, um convite de workspace pendente libera o cadastro de
   e-mails de fora do domínio (`assertSignupDomainAllowed` em `server/auth.ts`).
+- Porta de entrada no login (padrão da porta do Together): cena do estúdio em laço atrás do card e, depois do
+  login por senha, a passagem pelo quadro de vidro (`src/components/Porta.tsx`, `src/lib/porta.ts` segura o App
+  na tela de login até a passagem acabar). Fotos e vídeos em `public/porta` (Higgsfield; AV1 + H.264). Só a
+  foto com "reduzir movimento", Save-Data ou cores forçadas; botão de pausar a cena.
 
 ## Atualizar a partir do upstream
 

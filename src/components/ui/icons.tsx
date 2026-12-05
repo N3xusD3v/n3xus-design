@@ -101,6 +101,7 @@ import {
   PencilRuler,
   PenTool,
   Play,
+  Pause,
   Plus,
   Puzzle,
   RadioTower,
@@ -312,6 +313,7 @@ export const TextIcon = icon(Type)
 export const ImageIcon = icon(Image)
 export const VectorIcon = icon(PenTool)
 export const PlayIcon = icon(Play)
+export const PauseIcon = icon(Pause)
 export const ArrowUpIcon = icon(ArrowUp)
 export const ArrowLeftIcon = icon(ArrowLeft)
 export const ArrowRightIcon = icon(ArrowRight)
