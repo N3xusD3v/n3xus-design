@@ -11,6 +11,8 @@ cumprir a AGPL (o código da versão que roda em https://design.n3xus.dev fica a
   menções a apps externos do upstream (Doop Desktop) ficam como estão.
 - Agente padrão chama "N3XUS" (`@doop` continua funcionando como apelido).
 - E-mails: pt-BR e HTML no padrão visual N3XUS (`server/n3xMail.ts`, `server/n3xMailLayout.ts`).
+- Só convidados: com `SIGNUP_EMAIL_DOMAINS`, um convite de workspace pendente libera o cadastro de
+  e-mails de fora do domínio (`assertSignupDomainAllowed` em `server/auth.ts`).
 
 ## Atualizar a partir do upstream
 

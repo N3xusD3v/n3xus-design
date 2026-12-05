@@ -9,6 +9,7 @@ import { admin, genericOAuth, oneTimeToken } from 'better-auth/plugins'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { db } from './db/index.ts'
 import * as authSchema from './db/auth-schema.ts'
+import { workspaceInvites } from './db/schema.ts'
 import { store } from './store.ts'
 import * as demo from './demo.ts'
 import { mailerConfigured, sendMail } from './mailer.ts'
@@ -456,14 +457,23 @@ async function linkVerifiedProviderEmail(profile: {
  * carries a code: one without is answered as a bare 400 in the middle of the
  * provider round trip. AuthPage.tsx shows the description.
  */
-function assertSignupDomainAllowed(email: string): void {
+async function assertSignupDomainAllowed(email: string): Promise<void> {
   if (!SIGNUP_EMAIL_DOMAINS.length) return
-  const lowered = email.toLowerCase()
+  const lowered = email.trim().toLowerCase()
   const domain = lowered.slice(lowered.lastIndexOf('@') + 1)
   if (SIGNUP_EMAIL_DOMAINS.includes(domain)) return
+  /* N3XUS: so convidados — um convite de workspace pendente para este e-mail
+     libera o cadastro fora dos dominios. Com SMTP o e-mail ainda e verificado
+     antes de entrar, entao quem nao e dono do endereco nao aproveita o convite. */
+  const [invite] = await db
+    .select({ id: workspaceInvites.id })
+    .from(workspaceInvites)
+    .where(eq(workspaceInvites.email, lowered))
+    .limit(1)
+  if (invite) return
   throw new APIError('BAD_REQUEST', {
     code: 'SIGNUP_RESTRICTED',
-    message: `Sign up is restricted to ${SIGNUP_EMAIL_DOMAINS.map((d) => `@${d}`).join(', ')} email addresses.`,
+    message: 'Cadastro só por convite. Peça um convite a quem administra a N3XUS Design.',
   })
 }
 
@@ -651,7 +661,7 @@ function buildAuth() {
       user: {
         create: {
           before: async (user) => {
-            assertSignupDomainAllowed(user.email)
+            await assertSignupDomainAllowed(user.email)
           },
           after: async (user) => {
             const first = (user.name || 'Your').split(/\s+/)[0]
