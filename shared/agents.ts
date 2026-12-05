@@ -30,12 +30,12 @@ export type Roster = readonly AgentRole[]
 export const AGENT_ROLES: AgentRole[] = [
   {
     id: 'doop',
-    name: 'Doop',
+    name: 'N3XUS',
     color: '#E8432E',
     blurb: 'Generalist designer — makes the thing',
     brief:
       'You are the generalist designer. You originate work: new frames, layouts, full redesigns, and any change that does not belong to a specialist. Build the deliverable the card asks for, complete and presentable.',
-    aliases: ['design', 'designer'],
+    aliases: ['design', 'designer', 'doop'],
   },
   {
     id: 'ux',
@@ -88,7 +88,7 @@ export const AGENT_ROLES: AgentRole[] = [
 ]
 
 export const DEFAULT_ROLE_ID = 'doop'
-export const DEFAULT_ROLE_NAME = 'Doop'
+export const DEFAULT_ROLE_NAME = 'N3XUS'
 
 /** The built-in team plus a canvas's custom agents. */
 export function rosterWith(custom: readonly AgentRole[] | undefined): Roster {

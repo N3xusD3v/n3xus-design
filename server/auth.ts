@@ -588,8 +588,9 @@ function buildAuth() {
       sendResetPassword: async ({ user, url }) => {
         await sendMail({
           to: user.email,
-          subject: 'Reset your doop password',
-          text: `Hi ${user.name || 'there'},\n\nSomeone asked to reset the password for this doop account. If that was you, open this link (valid for 1 hour):\n\n${url}\n\nIf it wasn't you, ignore this email — nothing changes.`,
+          subject: 'Redefinir sua senha da N3XUS Design',
+          cta: 'Redefinir senha',
+          text: `Olá, ${user.name || 'tudo bem'}!\n\nAlguém pediu para redefinir a senha desta conta da N3XUS Design. Se foi você, abra o link abaixo (vale por 1 hora):\n\n${url}\n\nSe não foi você, ignore este e-mail: nada muda.`,
         })
       },
     },
@@ -618,8 +619,9 @@ function buildAuth() {
         if (change) return sendMail(verificationMail(user, change, withLanding(url, 'done')))
         await sendMail({
           to: user.email,
-          subject: 'Verify your doop email',
-          text: `Hi ${user.name || 'there'},\n\nConfirm this email address to activate your doop account:\n\n${url}\n\nIf you didn't sign up for doop, ignore this email.`,
+          subject: 'Confirme seu e-mail na N3XUS Design',
+          cta: 'Confirmar e-mail',
+          text: `Olá, ${user.name || 'tudo bem'}!\n\nConfirme este endereço de e-mail para ativar sua conta na N3XUS Design:\n\n${url}\n\nSe você não criou conta na N3XUS Design, ignore este e-mail.`,
         })
       },
     },

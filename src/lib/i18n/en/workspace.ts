@@ -147,10 +147,10 @@ export const workspace = {
 
   /* Codex */
   codexManual: 'Run this in a terminal with Codex CLI installed:',
-  codexAdding: 'Adding Doop…',
+  codexAdding: 'Adding N3XUS Design…',
   codexAdded: 'Added to Codex',
   codexAdd: 'Add to Codex',
-  codexConfigured: 'Doop is configured. Open a new Codex chat, then sign in to Doop when prompted.',
+  codexConfigured: 'N3XUS Design is configured. Open a new Codex chat, then sign in to N3XUS Design when prompted.',
   codexUpdateDesktop: 'Update Doop Desktop to add Codex directly, or use the manual setup below.',
   openDesktop: 'Open Doop Desktop',
   codexNeedsDesktop:
@@ -158,10 +158,10 @@ export const workspace = {
 
   /* Vibe */
   vibeManual: 'Run this in a terminal with the Vibe CLI installed:',
-  vibeAdding: 'Adding Doop…',
+  vibeAdding: 'Adding N3XUS Design…',
   vibeAdded: 'Added to Vibe',
   vibeAdd: 'Add to Vibe',
-  vibeConfigured: 'Doop is configured. Open a new Vibe session, then sign in to Doop when prompted.',
+  vibeConfigured: 'N3XUS Design is configured. Open a new Vibe session, then sign in to N3XUS Design when prompted.',
   vibeUpdateDesktop: 'Update Doop Desktop to add Vibe directly, or use the manual setup below.',
   vibeNeedsDesktop:
     'Requires the updated Doop desktop app. Click Add to Vibe there to finish setup. If the app doesn’t open, use the manual setup below.',
@@ -172,7 +172,7 @@ export const workspace = {
   claudeAdd: 'Add to Claude',
   claudeNeedsDesktop:
     'Open this server in an updated Doop desktop app to add Claude directly. In a browser, you can use the manual installation below.',
-  claudeConfirm: 'Confirm the installation in Claude, then approve the Doop sign-in.',
+  claudeConfirm: 'Confirm the installation in Claude, then approve the N3XUS Design sign-in.',
   installManually: 'Install manually',
   downloadExtension: 'Download extension',
   claudeManualOpen: ', then open it with Claude Desktop. Set',
@@ -185,5 +185,5 @@ export const workspace = {
   cursorHelpBefore: 'If Cursor does not open, open its',
   cursorHelpMiddle: 'panel and add a custom MCP server. Merge this',
   cursorHelpAfter:
-    'entry into your MCP configuration, keeping any existing servers. If Doop is already connected through a plugin, use that connection.',
+    'entry into your MCP configuration, keeping any existing servers. If N3XUS Design is already connected through a plugin, use that connection.',
 } as const

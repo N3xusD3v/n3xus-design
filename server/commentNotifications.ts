@@ -109,13 +109,14 @@ function mentionEmail(
   person: Mailable,
   canvas: Pick<Canvas, 'id' | 'name'>,
   { comment, frameName }: PendingComment,
-): { to: string; subject: string; text: string } {
-  const where = frameName ? `in ${quote(frameName)}` : 'on the canvas'
+): { to: string; subject: string; text: string; cta?: string } {
+  const where = frameName ? `em ${quote(frameName)}` : 'no canvas'
   const text = comment.text.length > 600 ? `${comment.text.slice(0, 597)}…` : comment.text
   return {
     to: person.email,
-    subject: `${comment.from} mentioned you on ${quote(canvas.name)}`,
-    text: `Hi ${person.name || 'there'},\n\n${comment.from} mentioned you ${where}:\n\n  ${quote(text.replace(/\n/g, '\n  '))}\n\nReply in the thread:\n${commentLink(comment)}\n\n—\nYou get this because you collaborate on ${quote(canvas.name)}. Turn comment emails off under Settings → Your account: ${settingsLink('account')}\n`,
+    subject: `${comment.from} mencionou você em ${quote(canvas.name)}`,
+    cta: 'Responder',
+    text: `Olá, ${person.name || 'tudo bem'}!\n\n${comment.from} mencionou você ${where}:\n\n  ${quote(text.replace(/\n/g, '\n  '))}\n\n${commentLink(comment)}\n\n—\nVocê recebe isto porque colabora em ${quote(canvas.name)}. Desligue os e-mails de comentários em Configurações → Sua conta: ${settingsLink('account')}\n`,
   }
 }
 
@@ -159,25 +160,25 @@ export function digest(
   person: Mailable,
   canvas: Pick<Canvas, 'id' | 'name'>,
   items: PendingComment[],
-): { to: string; subject: string; text: string } {
+): { to: string; subject: string; text: string; cta?: string } {
   const authors = [...new Set(items.map((i) => i.comment.from))]
   const n = items.length
   const first = items[0]
   const subject =
     n === 1 && first
-      ? `${first.comment.from} ${first.comment.parentId ? 'replied' : 'commented'} on ${quote(canvas.name)}`
+      ? `${first.comment.from} ${first.comment.parentId ? 'respondeu' : 'comentou'} em ${quote(canvas.name)}`
       : authors.length === 1
-        ? `${authors[0]} left ${n} comments on ${quote(canvas.name)}`
-        : `${n} new comments on ${quote(canvas.name)}`
+        ? `${authors[0]} deixou ${n} comentários em ${quote(canvas.name)}`
+        : `${n} comentários novos em ${quote(canvas.name)}`
   const body = items
     .map(({ comment, frameName }) => {
-      const verb = comment.parentId ? 'replied in' : 'commented on'
-      const where = frameName ? quote(frameName) : 'the canvas'
+      const verb = comment.parentId ? 'respondeu em' : 'comentou em'
+      const where = frameName ? quote(frameName) : 'o canvas'
       const text = comment.text.length > 600 ? `${comment.text.slice(0, 597)}…` : comment.text
       return `${comment.from} ${verb} ${where}:\n\n  ${quote(text.replace(/\n/g, '\n  '))}\n  ${commentLink(comment)}`
     })
     .join('\n\n')
-  const text = `Hi ${person.name || 'there'},\n\n${body}\n\n—\nYou get this because you collaborate on ${quote(canvas.name)}. Turn comment emails off under Settings → Your account: ${settingsLink('account')}\n`
+  const text = `Olá, ${person.name || 'tudo bem'}!\n\n${body}\n\n—\nVocê recebe isto porque colabora em ${quote(canvas.name)}. Desligue os e-mails de comentários em Configurações → Sua conta: ${settingsLink('account')}\n`
   return { to: person.email, subject, text }
 }
 

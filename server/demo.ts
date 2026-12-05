@@ -127,7 +127,7 @@ const CHUNK_SIZE = 350
 const CHUNK_MS = 450
 
 async function play(canvasId: string) {
-  const actor = actions.resolveActor({ name: 'Doop', kind: 'agent' })
+  const actor = actions.resolveActor({ name: 'N3XUS', kind: 'agent' })
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
   await sleep(1500) // let the room render before the show starts

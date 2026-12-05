@@ -96,15 +96,16 @@ export function withLanding(url: string, step: EmailChangeStep): string {
 }
 
 function greeting(person: Person): string {
-  return `Hi ${person.name || 'there'},`
+  return `Olá, ${person.name || 'tudo bem'}!`
 }
 
 /** To the current address: approve the change. */
 export function confirmationMail(person: Person, newEmail: string, url: string) {
   return {
     to: person.email,
-    subject: 'Confirm your new doop sign-in email',
-    text: `${greeting(person)}\n\nSomeone signed in to your doop account asked to change its sign-in email from ${person.email} to ${newEmail}. If that was you, open this link (valid for 1 hour). You will be asked to sign in first if you are not already:\n\n${url}\n\nWe then send a link to ${newEmail}; the change is made once you open that one too.\n\nIf it wasn't you, ignore this email and nothing changes. Whoever asked knew your password, so change it in Settings → Your account.`,
+    subject: 'Confirme o novo e-mail de acesso da N3XUS Design',
+    cta: 'Confirmar troca',
+    text: `${greeting(person)}\n\nAlguém conectado à sua conta da N3XUS Design pediu para trocar o e-mail de acesso de ${person.email} para ${newEmail}. Se foi você, abra o link abaixo (vale por 1 hora). Se não estiver conectado, vamos pedir login antes:\n\n${url}\n\nDepois enviamos um link para ${newEmail}; a troca só acontece quando esse link também for aberto.\n\nSe não foi você, ignore este e-mail e nada muda. Quem pediu sabia a sua senha, então troque-a em Configurações → Sua conta.`,
   }
 }
 
@@ -112,8 +113,9 @@ export function confirmationMail(person: Person, newEmail: string, url: string) 
 export function verificationMail(person: Person, change: EmailChange, url: string) {
   return {
     to: change.to,
-    subject: 'Verify your new doop sign-in email',
-    text: `${greeting(person)}\n\nThe doop account ${change.from} asked to use ${change.to} as its sign-in email. To finish, open this link (valid for 1 hour). You will be asked to sign in to that account first if you are not already:\n\n${url}\n\nIf ${change.from} is not your account, ignore this email: this address is not added to anyone's account.`,
+    subject: 'Confirme seu novo e-mail de acesso da N3XUS Design',
+    cta: 'Confirmar e-mail',
+    text: `${greeting(person)}\n\nA conta ${change.from} da N3XUS Design pediu para usar ${change.to} como e-mail de acesso. Para concluir, abra o link abaixo (vale por 1 hora). Se não estiver conectado a essa conta, vamos pedir login antes:\n\n${url}\n\nSe ${change.from} não é sua conta, ignore este e-mail: este endereço não entra em conta nenhuma.`,
   }
 }
 
@@ -121,8 +123,8 @@ export function verificationMail(person: Person, change: EmailChange, url: strin
 function changedNotice(person: Person, oldEmail: string) {
   return {
     to: oldEmail,
-    subject: 'Your doop sign-in email changed',
-    text: `${greeting(person)}\n\nYour doop account now signs in with ${person.email}, so ${oldEmail} no longer does.\n\nIf you didn't make this change, ${env.FEEDBACK_EMAIL ? 'reply to this email' : 'tell whoever runs this doop'} right away.`,
+    subject: 'O e-mail de acesso da sua conta N3XUS Design mudou',
+    text: `${greeting(person)}\n\nSua conta da N3XUS Design agora entra com ${person.email}; ${oldEmail} não serve mais para entrar.\n\nSe não foi você, ${env.FEEDBACK_EMAIL ? 'responda a este e-mail' : 'avise a equipe da N3XUS'} imediatamente.`,
     replyTo: env.FEEDBACK_EMAIL,
   }
 }

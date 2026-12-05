@@ -769,8 +769,9 @@ workspacesRouter.post('/:id/members', async (req, res) => {
   if (mailerConfigured) {
     sendMail({
       to: email,
-      subject: `${req.user!.name} invited you to "${ws.name}" on doop`,
-      text: `${req.user!.name} invited you to the "${ws.name}" workspace on doop.\n\nCreate an account with this email address and you'll be in:\n\n${ORIGIN}/\n`,
+      subject: `${req.user!.name} convidou você para "${ws.name}" na N3XUS Design`,
+      cta: 'Criar minha conta',
+      text: `${req.user!.name} convidou você para o espaço "${ws.name}" na N3XUS Design.\n\nCrie uma conta com este endereço de e-mail e você já entra:\n\n${ORIGIN}/\n`,
     }).catch((err) => console.error('[workspaces] invite email failed', err))
   }
   const pending: WorkspaceInvite = {

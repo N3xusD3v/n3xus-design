@@ -20,12 +20,13 @@ export function shareEmail(
   inviter: Person,
   invitee: Person,
   canvas: Pick<Canvas, 'id' | 'name'>,
-): { to: string; subject: string; text: string } {
+): { to: string; subject: string; text: string; cta?: string } {
   const title = `“${canvas.name}”`
   return {
     to: invitee.email,
-    subject: `${inviter.name} shared ${title} with you`,
-    text: `Hi ${invitee.name || 'there'},\n\n${inviter.name} (${inviter.email}) invited you to collaborate on ${title} on doop. You can view, comment and edit.\n\nOpen the canvas:\n${canvasLink(canvas.id)}\n\nIt is also listed under “Shared with me” on your home page.\n`,
+    subject: `${inviter.name} compartilhou ${title} com você`,
+    cta: 'Abrir o canvas',
+    text: `Olá, ${invitee.name || 'tudo bem'}!\n\n${inviter.name} (${inviter.email}) convidou você para colaborar em ${title} na N3XUS Design. Você pode ver, comentar e editar.\n\n${canvasLink(canvas.id)}\n\nEle também aparece em “Compartilhados comigo” na sua página inicial.\n`,
   }
 }
 

@@ -1,5 +1,6 @@
 import { env } from './env.ts'
 import nodemailer from 'nodemailer'
+import { n3xMailHtml } from './n3xMail.ts'
 import type { Transporter } from 'nodemailer'
 
 /**
@@ -27,6 +28,8 @@ interface Mail {
   subject: string
   text: string
   replyTo?: string
+  /** N3XUS: texto do botao do e-mail (padrao "Abrir") */
+  cta?: string
 }
 
 /* for tests only (DOOP_TEST_HOOKS): every mail, sent or logged, for GET /test/mail (never in production) */
@@ -49,6 +52,7 @@ export async function sendMail(opts: Mail) {
     to: opts.to,
     subject: opts.subject,
     text: opts.text,
+    html: n3xMailHtml(opts.subject, opts.text, opts.cta),
     replyTo: opts.replyTo,
   })
 }
