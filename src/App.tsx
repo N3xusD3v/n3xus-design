@@ -7,6 +7,7 @@ import { Settings } from './pages/Settings'
 import { CanvasPage } from './pages/CanvasPage'
 import { PrototypePage } from './pages/PrototypePage'
 import { AuthPage } from './pages/AuthPage'
+import { useEntradaSegura } from './lib/porta'
 import { DesktopHandoff } from './pages/DesktopHandoff'
 import { EditorConnect } from './pages/EditorConnect'
 import { EDITOR_CONNECT_PATH } from '../shared/editorConnect'
@@ -72,6 +73,8 @@ export function App() {
   /* a signed-out guest on a share link asked for the sign-in form */
   const [guestAuth, setGuestAuth] = useState<'signin' | 'signup' | null>(null)
   const signInRequired = useStore((s) => s.signInRequired)
+  /* N3XUS: a fresh sign-in stays on the auth screen while the login door's passage plays */
+  const entradaSegura = useEntradaSegura()
   const me = useMe(session?.user.id)
   const identifiedUserId = useRef<string | null>(null)
 
@@ -196,7 +199,7 @@ export function App() {
      a separate service (see server/marketing.ts) that owns `/` for
      visitors; share links (/c/…) and interrupted MCP OAuth redirects keep
      their URL so the deep link / resume logic survives the sign-in. */
-  if (!session)
+  if (!session || entradaSegura)
     return (
       <>
         <ShellDragBar />

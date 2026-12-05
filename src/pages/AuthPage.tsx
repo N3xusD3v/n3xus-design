@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { authClient } from '../lib/auth'
 import { authErrorCode, authErrorMessage } from '../lib/authError'
 import { BrandMark } from '../components/ui/brand-mark'
@@ -12,7 +12,9 @@ import { CLI_CONNECT_PATH, CLI_DEVICE_PATH } from '../../shared/cliConnect'
 import { signupLanding } from '../../shared/firstCanvas'
 import { isDesktopShell } from '../lib/shell'
 import { posthog } from '../lib/posthog'
-import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
+import { AuthCard, AuthCardText } from '../components/ui/screen'
+import { Porta } from '../components/Porta'
+import { segurarEntrada, soltarEntrada } from '../lib/porta'
 import { ServerSettings } from '../components/ServerSettings'
 import { Button } from '../components/ui/button'
 import { ArrowRightIcon } from '../components/ui/icons'
@@ -252,8 +254,18 @@ export function AuthPage({
   initialMode,
   inSheet = false,
 }: { initialMode?: 'signin' | 'signup'; inSheet?: boolean } = {}) {
-  const Screen = inSheet ? Fragment : AuthScreen
   const t = useT()
+  /* N3XUS: a password sign-in crosses the login door (src/components/Porta.tsx) */
+  const [passando, setPassando] = useState(false)
+  useEffect(() => soltarEntrada, [])
+  const frame = (content: ReactNode) =>
+    inSheet ? (
+      content
+    ) : (
+      <Porta passando={passando} onPassou={soltarEntrada}>
+        {content}
+      </Porta>
+    )
   const oidc = useOidcConfig()
   /* better-auth lands password-reset links on /auth/reset?token=… */
   const resetToken = location.pathname === '/auth/reset' ? new URLSearchParams(location.search).get('token') : null
@@ -372,6 +384,10 @@ export function AuthPage({
     setSuggestMode(null)
     setUnverified(false)
     setBusy(true)
+    /* hold App on this screen until the door's passage ends (src/lib/porta.ts) */
+    const crossesDoor = mode === 'signin' && !inSheet
+    let doorHeld = false
+    if (crossesDoor) segurarEntrada()
     try {
       if (mode === 'forgot') {
         await authClient.requestPasswordReset({ email, redirectTo: '/auth/reset' })
@@ -435,45 +451,45 @@ export function AuthPage({
         /* land new users on the shared link they opened, else on their
            auto-created first canvas, where the demo agent is waiting to
            perform */
-        if (!resumeOAuthFlow() && mode === 'signup') location.href = verifiedLanding()
+        const resumed = resumeOAuthFlow()
+        if (!resumed && mode === 'signup') location.href = verifiedLanding()
+        else if (crossesDoor) {
+          doorHeld = true
+          if (!resumed) setPassando(true)
+        }
       }
     } catch {
       setError(t(NETWORK_ERROR))
     } finally {
+      if (crossesDoor && !doorHeld) soltarEntrada()
       setBusy(false)
     }
   }
 
   if (autoRedirect && !error) {
-    return (
-      <Screen>
-        <AuthCard
-          inSheet={inSheet}
-          title={t('auth.redirectingTo', { provider: oidc.displayName ?? '' })}
-          align="center"
+    return frame(
+      <AuthCard inSheet={inSheet} title={t('auth.redirectingTo', { provider: oidc.displayName ?? '' })} align="center">
+        <AuthCardText>{t('auth.taglineSignin')}</AuthCardText>
+        <Button
+          variant="link"
+          size="sm"
+          className="p-1.5 text-body font-normal text-ink-faint hover:text-ink"
+          onClick={() => {
+            /* keep the rest of the query: an interrupted MCP connect or a
+               redirect_to must survive the switch to the card */
+            const params = new URLSearchParams(location.search)
+            params.set('manual', '1')
+            location.assign(`${location.pathname}?${params}`)
+          }}
         >
-          <AuthCardText>{t('auth.taglineSignin')}</AuthCardText>
-          <Button
-            variant="link"
-            size="sm"
-            className="p-1.5 text-body font-normal text-ink-faint hover:text-ink"
-            onClick={() => {
-              /* keep the rest of the query: an interrupted MCP connect or a
-                 redirect_to must survive the switch to the card */
-              const params = new URLSearchParams(location.search)
-              params.set('manual', '1')
-              location.assign(`${location.pathname}?${params}`)
-            }}
-          >
-            {t('auth.signInAnotherWay')}
-          </Button>
-        </AuthCard>
-      </Screen>
+          {t('auth.signInAnotherWay')}
+        </Button>
+      </AuthCard>,
     )
   }
 
-  return (
-    <Screen>
+  return frame(
+    <>
       {!inSheet && <ServerSettings />}
       <AuthCard inSheet={inSheet} as="form" title={t(TITLES[mode])} onSubmit={submit}>
         {(!inSheet || mode === 'forgot' || mode === 'reset') && (
@@ -668,6 +684,6 @@ export function AuthPage({
           </Button>
         )}
       </AuthCard>
-    </Screen>
+    </>,
   )
 }
