@@ -17,6 +17,9 @@ cumprir a AGPL (o código da versão que roda em https://design.n3xus.dev fica a
   login por senha, a passagem pelo quadro de vidro (`src/components/Porta.tsx`, `src/lib/porta.ts` segura o App
   na tela de login até a passagem acabar). Fotos e vídeos em `public/porta` (Higgsfield; AV1 + H.264). Só a
   foto com "reduzir movimento", Save-Data ou cores forçadas; botão de pausar a cena.
+- Trilha da porta (`src/components/Trilha.tsx`, padrão do Together): "Bossa.exe" de TH.ONE (N3XUS Audio) a 30%
+  por um ganho do Web Audio (no iPhone o `volume` não muda), começa sozinha ou no primeiro toque, botão de
+  pausar e some em 2,5 s na passagem. Arquivos `public/porta/bossa.webm|m4a` e `capa.avif|jpg`.
 
 ## Atualizar a partir do upstream
 
