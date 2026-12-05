@@ -3,6 +3,7 @@ import { IconButton } from './ui/icon-button'
 import { PauseIcon, PlayIcon } from './ui/icons'
 import { useT } from '../lib/i18n'
 import { movimentoPermitido } from '../lib/porta'
+import { Trilha } from './Trilha'
 
 /* N3XUS Design: the login door, after the Together door (N3xusD3v/workspace-3d,
    apps/web/src/conta/Porta.tsx). The studio scene loops behind the sign-in
@@ -10,6 +11,7 @@ import { movimentoPermitido } from '../lib/porta'
    glass frame into the app. The still image always shows; video only with
    motion allowed (no reduced motion, no Save-Data, no forced colours) and the
    scene not paused. `preload="none"`: no video is fetched before it can play.
+   The soundtrack (Trilha.tsx) plays whatever the motion settings: it is sound, not motion.
    The scene is dark, so the card wears the dark tokens (`dark` on the root)
    whatever the app's theme. Assets: public/porta, made in Higgsfield. */
 
@@ -150,6 +152,7 @@ export function Porta({
   const classes = [
     'n3x-porta',
     'dark',
+    mexe && 'com-pausa',
     tocar && 'mexe',
     aoVivo && 'ao-vivo',
     passando && 'passando',
@@ -199,6 +202,7 @@ export function Porta({
         <div className="n3x-porta-grao" />
       </div>
       <div className="n3x-porta-passe">{children}</div>
+      <Trilha saindo={passando} />
       {mexe && (
         <IconButton
           className="n3x-porta-pausa"

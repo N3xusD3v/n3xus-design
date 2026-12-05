@@ -23,6 +23,8 @@ export const auth = {
   /* N3XUS: the login door's pause control (src/components/Porta.tsx) */
   portaPausar: 'Pause the scene',
   portaTocar: 'Play the scene',
+  trilhaPausar: 'Pause the music',
+  trilhaTocar: 'Play the music',
 
   signInWith: 'Sign in with {provider}',
   signUpWith: 'Sign up with {provider}',
