@@ -374,6 +374,18 @@ describe('player helpers', () => {
     expect(transitionFrames('instant', false).incoming).toEqual([])
   })
 
+  it('reads smart animate and fades the screen leaving out on top, both ways', () => {
+    expect(parseInteractions({ on: 'click', action: 'navigate:abc', transition: 'smart' })[0]).toMatchObject({
+      transition: 'smart',
+    })
+    for (const back of [false, true]) {
+      const smart = transitionFrames('smart', back)
+      expect(smart.incoming).toEqual([])
+      expect(smart.outgoing).toEqual([{ opacity: 1 }, { opacity: 0 }])
+      expect(smart.outgoingOnTop).toBe(true)
+    }
+  })
+
   it('tells repeated screens in the browser history apart by depth', () => {
     const stack = [
       { frameId: 'a', depth: 0 },

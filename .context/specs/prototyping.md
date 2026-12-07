@@ -17,7 +17,7 @@ tools; there is no interaction table or protocol message.
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `data-doop-on`         | `click`, `hover` (pointer enters), `press` (pointer down; release reverts), `delay:<ms>` (after the frame is shown), `key:<Key>`                        |
 | `data-doop-action`     | `navigate:<frameId>`, `back`, `overlay:<frameId>`, `swap-overlay:<frameId>`, `close-overlay`, `scroll-to:<css selector>`, `url:<http(s) url>` (new tab) |
-| `data-doop-transition` | `instant` (default), `dissolve`, `slide-left`, `slide-right`, `slide-up`, `slide-down`, `push-left`, `push-right`                                       |
+| `data-doop-transition` | `instant` (default), `dissolve`, `slide-left`, `slide-right`, `slide-up`, `slide-down`, `push-left`, `push-right`, `smart` (below)                     |
 | `data-doop-duration`   | milliseconds, default 300, capped at 5000                                                                                                               |
 
 Overlay settings, read only on an `overlay:` or `swap-overlay:` interaction (`OverlaySettings`,
@@ -123,6 +123,33 @@ so the browser's Back and Forward walk the flow. Each entry's state records its 
 (the opening entry included, whatever its URL), and `historyStep` turns a popstate into a reversed
 Back or a jump by depth, so a flow that repeats a screen walks back and forward correctly.
 
+## Smart animate
+
+`smart` is Figma's Smart Animate (`shared/smartAnimate.ts`, `src/frame-runtime/smart.ts`). The two
+screens are separate sandboxed documents, so the browser's View Transitions cannot pair their
+elements; the pairing and the motion are done the way FLIP does them:
+
+- **Pairing.** Each screen's runtime lists its layers in tree order (`doop:smart-scan`): every
+  element the body holds, minus what draws nothing (scripts, styles, `display:none`), without
+  walking into an `svg`, `canvas`, `iframe` or `video`, at most `MAX_SMART_LAYERS`. A layer is keyed
+  by its name (`data-doop-name`, else its `id`, else its `data-doop-id`), or by its place under the
+  nearest named layer (tag and index among siblings of that tag), so a copied screen pairs layer for
+  layer and a named layer pairs wherever it moved. A key two layers of one screen share pairs neither.
+- **Motion.** The player carries each list into the other screen's design px (`carryLayers`,
+  through each iframe's drawn box and scale) and sends it back (`doop:smart-play`). The arriving
+  screen's paired layers start at their pair's box and end where they are (`fill: backwards`, so the
+  design is untouched afterwards); the leaving screen's travel to their pair's box. Both are the
+  individual `translate` and `scale` properties, scaled about the box's centre; a layer inside a
+  moving one gets only what its parent does not already give it (`smartTracks` composes the
+  mappings down the tree), so both ends land exactly. A layer that cannot take them (an inline box,
+  one that sets its own `translate` or `scale`, an SVG part) rides along with its parent. Opacity,
+  background colour, text colour and corner radius blend where they differ.
+- **Fading.** `transitionFrames('smart')` fades the leaving screen out on top of the arriving one,
+  both ways, so paired layers read as one moving layer and unpaired ones cross-fade.
+- **Fallbacks.** A screen that does not list its layers within `SMART_SCAN_MS` (400 ms), or lists
+  none, plays a plain dissolve. A navigation during the animation sends `doop:smart-stop`, which
+  ends the arriving screen's layers at their design. An overlay opened with `smart` dissolves.
+
 ## Editor
 
 The tool rail's mode switch (Edit / Prototype / Comment, under a divider below the tools) and the
@@ -195,6 +222,7 @@ takes the same parameters, defined once (`server/agentToolShapes.ts`), unless th
 ## Tests
 
 `tests/prototype.test.ts` (parser, canonical form, scanner, flows, editor writes, player helpers),
+`tests/smartAnimate.test.ts` (smart animate's pairing math, carrying between screens, sanitizing),
 `tests/prototypeMcp.test.ts` (tools), `tests/prototype.browser.test.ts` (player navigation, back,
 overlays and their settings, live edits, hotspot flash, Escape, connectors, hidden hotspots, action
 badges, the anchor preview, inert edit mode), `tests/protoLabels.test.ts` (badge layout, node

@@ -163,6 +163,48 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     await page.waitForFunction(() => !document.querySelector('[data-proto-overlay]'))
   })
 
+  it('moves a layer both screens share from where it was to where it is under smart animate', async () => {
+    const card = (style: string) => `<div id="card" style="position:absolute;${style};background:rgb(200, 0, 0)"></div>`
+    const smart: Canvas = {
+      ...CANVAS,
+      frames: [
+        frame(
+          'home',
+          `<button id="go" data-doop-on="click" data-doop-action="navigate:detail" data-doop-transition="smart" data-doop-duration="3000">Open</button>
+           ${card('left:20px;top:100px;width:100px;height:50px')}`,
+        ),
+        frame(
+          'detail',
+          `<button id="back" data-doop-on="click" data-doop-action="back">Back</button>${card('left:220px;top:200px;width:160px;height:80px')}`,
+          500,
+        ),
+      ],
+    }
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), smart)
+    await page.evaluate(() => (window as unknown as Fixture).play('home'))
+    const home = await screen('home')
+    await clickUntil(home, '#go', async () => (await current()) === 'DETAIL')
+    const detail = await screen('detail')
+    /* early on, the arriving card is drawn over where the leaving one was */
+    await detail.waitForFunction(() => document.getElementById('card')!.getAnimations().length > 0)
+    const box = await detail.$eval('#card', (el) => {
+      const r = el.getBoundingClientRect()
+      return { x: r.x, y: r.y, width: r.width, height: r.height }
+    })
+    expect(box.x).toBeLessThan(150)
+    expect(box.y).toBeLessThan(170)
+    expect(box.width).toBeLessThan(140)
+    /* the leaving screen plays its half too */
+    expect(await home.$eval('#card', (el) => el.getAnimations().length)).toBe(1)
+    /* and the arriving one ends as designed */
+    await page.waitForFunction(() => !document.querySelector('iframe[data-doop-proto-frame="home"]'), { timeout: 8000 })
+    const end = await detail.$eval('#card', (el) => {
+      const r = el.getBoundingClientRect()
+      return { x: r.x, y: r.y, width: r.width, height: r.height, running: el.getAnimations().length }
+    })
+    expect(end).toEqual({ x: 220, y: 200, width: 160, height: 80, running: 0 })
+  })
+
   it('re-renders a frame edited live and flashes hotspots on a miss', async () => {
     await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
     await page.evaluate(() => (window as unknown as Fixture).play('home'))

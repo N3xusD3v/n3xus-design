@@ -62,6 +62,7 @@ const TRANSITIONS: { value: ProtoTransition; label: PlainMessageKey }[] = [
   { value: 'slide-down', label: 'inspector.transitionSlideDown' },
   { value: 'push-left', label: 'inspector.transitionPushLeft' },
   { value: 'push-right', label: 'inspector.transitionPushRight' },
+  { value: 'smart', label: 'inspector.transitionSmart' },
 ]
 
 /** The Prototype tab of the element panel: the element's interactions, and

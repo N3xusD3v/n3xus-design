@@ -163,7 +163,13 @@ only run in the player):
   off for every other position). In data-doop-interactions the keys are position, offset ("x,y"),
   closeOutside and backdrop (true / false).
 - data-doop-transition: instant (default) | dissolve | slide-left | slide-right | slide-up |
-  slide-down | push-left | push-right; data-doop-duration in ms (default 300).
+  slide-down | push-left | push-right | smart; data-doop-duration in ms (default 300).
+- smart is Figma's Smart Animate: layers the two screens share move, resize and change colour,
+  opacity and corner radius from one screen to the next, and the rest cross-fade. Layers pair by
+  data-doop-name (else id), or by their place under the nearest named layer, so build the second
+  screen as a copy of the first and change only what should move (a card that grows, a tab
+  indicator that slides, a toggle knob); give the moving layers the same data-doop-name on both
+  screens. Navigations only; an overlay opened with smart dissolves. 300-600 ms reads best.
 - Several interactions on one element: data-doop-interactions='[{"on":"click","action":
   "navigate:abc"},{"on":"key:Escape","action":"back"}]' instead of the single attributes.
 - Wire screens only with these attributes: the player does not follow href links or script click
