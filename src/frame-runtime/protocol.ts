@@ -15,6 +15,7 @@
    Types only: nothing here is in the runtime's bundle. */
 
 import type { Interaction, SideButtonStep } from '../../shared/prototype'
+import type { SmartDirection, SmartLayer } from '../../shared/smartAnimate'
 import type {
   ElementInfo,
   ElementMeasure,
@@ -139,6 +140,8 @@ export interface FrameRequests {
   /** a key offered to the screen's own key interactions */
   'doop:proto-key': { send: { key: string }; reply: { handled: boolean } }
   'doop:proto-scan': { send: NoFields; reply: { items: ScannedHotspot[] } }
+  /** a playing screen's layers, for smart animate (shared/smartAnimate.ts) */
+  'doop:smart-scan': { send: NoFields; reply: { layers: SmartLayer[] } }
 }
 
 interface FrameCommands {
@@ -156,6 +159,10 @@ interface FrameCommands {
   'doop:anchor': { id: string }
   /** the player's missed click: flash where the hotspots are */
   'doop:proto-hotspots': NoFields
+  /** smart animate: play this screen's half, the other screen's layers in this screen's design px */
+  'doop:smart-play': { others: SmartLayer[]; direction: SmartDirection; duration: number; easing: string }
+  /** smart animate: a newer navigation ends the one running */
+  'doop:smart-stop': NoFields
   /** session replay inside the frame (replay.ts) */
   'doop:replay': { generation: number; options: Record<string, unknown> | null; url: string; snapshot: boolean }
 }

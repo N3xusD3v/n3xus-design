@@ -235,6 +235,7 @@ export const inspector: Catalog['inspector'] = {
   transitionSlideDown: 'Deslizar para baixo',
   transitionPushLeft: 'Empurrar à esquerda',
   transitionPushRight: 'Empurrar à direita',
+  transitionSmart: 'Animação inteligente',
   layerNotEditable: 'Esta camada não pode ser editada agora',
   interactions: 'Interações',
   addInteraction: 'Adicionar interação',

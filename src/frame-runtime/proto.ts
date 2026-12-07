@@ -10,6 +10,8 @@ import type { ScannedHotspot } from '../lib/frameBridge'
 import { isTrusted, postToEditor, runtimePort, sendToEditor } from './channel'
 import { cssPath, designRect } from './geometry'
 import { editing } from './edit'
+import { sanitizeLayers } from '../../shared/smartAnimate'
+import { smartPlay, smartScan, smartStop } from './smart'
 import type { EditorMessage, EditorMessageOf } from './protocol'
 import { clearTimeout, setTimeout } from './timers'
 
@@ -22,7 +24,13 @@ import { clearTimeout, setTimeout } from './timers'
 
 /** what the editor sends the prototype runtime (commands.ts hears the rest) */
 export type ProtoMessageType = EditorMessageOf<
-  'doop:proto' | 'doop:proto-hotspots' | 'doop:proto-key' | 'doop:proto-scan'
+  | 'doop:proto'
+  | 'doop:proto-hotspots'
+  | 'doop:proto-key'
+  | 'doop:proto-scan'
+  | 'doop:smart-scan'
+  | 'doop:smart-play'
+  | 'doop:smart-stop'
 >['type']
 
 interface ProtoHit {
@@ -321,5 +329,10 @@ export function installProto(): void {
     if (d.type === 'doop:proto-scan') {
       postToEditor({ type: 'doop:proto-scan-result', reqId: d.reqId, items: protoScan() })
     }
+    if (d.type === 'doop:smart-scan')
+      postToEditor({ type: 'doop:smart-scan-result', reqId: d.reqId, layers: smartScan() })
+    if (d.type === 'doop:smart-play')
+      smartPlay(sanitizeLayers(d.others), d.direction === 'out' ? 'out' : 'in', d.duration, d.easing)
+    if (d.type === 'doop:smart-stop') smartStop()
   })
 }

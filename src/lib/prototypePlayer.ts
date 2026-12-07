@@ -39,6 +39,9 @@ const AT_REST: Keyframe = { transform: 'translate(0%, 0%)' }
 
 export function transitionFrames(kind: ProtoTransition, back: boolean): TransitionFrames {
   if (kind === 'instant') return { incoming: STILL, outgoing: STILL, outgoingOnTop: false }
+  /* smart animate moves the layers inside both screens (shared/smartAnimate.ts);
+     the screen leaving fades out on top of them, both ways */
+  if (kind === 'smart') return { incoming: STILL, outgoing: [{ opacity: 1 }, { opacity: 0 }], outgoingOnTop: true }
   if (kind === 'dissolve')
     return back
       ? { incoming: STILL, outgoing: [{ opacity: 1 }, { opacity: 0 }], outgoingOnTop: true }

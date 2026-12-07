@@ -236,6 +236,7 @@ export const inspector = {
   transitionSlideDown: 'Slide down',
   transitionPushLeft: 'Push left',
   transitionPushRight: 'Push right',
+  transitionSmart: 'Smart animate',
   layerNotEditable: 'This layer can’t be edited right now',
   interactions: 'Interactions',
   addInteraction: 'Add interaction',

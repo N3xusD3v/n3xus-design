@@ -35,6 +35,7 @@ const PROTO_TRANSITIONS = [
   'slide-down',
   'push-left',
   'push-right',
+  'smart',
 ] as const
 export type ProtoTransition = (typeof PROTO_TRANSITIONS)[number]
 
@@ -153,6 +154,7 @@ export function parseInteractions(attrs: InteractionAttrs): Interaction[] {
     'slide-down',
     'push-left',
     'push-right',
+    'smart',
   ]
   const positions = [
     'center',

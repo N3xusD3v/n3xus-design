@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { useComposedFrame } from '../lib/frameCompose'
 import type { Frame } from '../../shared/types'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { carryLayers, sanitizeLayers, type SmartScreen } from '../../shared/smartAnimate'
 import {
   defaultOverlay,
   opensOverlay,
@@ -100,6 +101,8 @@ interface Move {
 
 const MAX_HISTORY = 50
 const EASING = 'cubic-bezier(0.2, 0.7, 0.2, 1)'
+/* how long a screen has to list its layers before smart animate dissolves instead */
+const SMART_SCAN_MS = 400
 /* a hair of the frame's own canvas around an overlay, so its edge reads */
 const OVERLAY_FIT = 0.94
 
@@ -236,7 +239,9 @@ export function PrototypePlayer({
     const anims = running.current
     running.current = []
     for (const a of anims) a.cancel()
-    if (moveRef.current) setMove(null)
+    const m = moveRef.current
+    if (m?.transition === 'smart') postToFrame(windows.current.get(m.to.key), { type: 'doop:smart-stop' })
+    if (m) setMove(null)
   }
 
   function navigate(frameId: string, transition: ProtoTransition, duration: number) {
@@ -439,6 +444,57 @@ export function PrototypePlayer({
     if (m.transition === 'instant' || m.duration === 0) return setMove(null)
     const next = { ...m, ready: true }
     setMove(next)
+    if (m.transition !== 'smart') return playMove(next)
+    /* the layers move inside the two screens while the one leaving fades
+       out on top; a screen that does not answer in time just dissolves */
+    smartHandoff(next)
+      .catch(console.error)
+      .finally(() => {
+        if (moveRef.current === next) playMove(next)
+      })
+  }
+
+  /* Smart animate (shared/smartAnimate.ts): each screen lists its layers,
+     and each gets the other's, carried into its own design px, to play its
+     half with */
+  async function smartHandoff(m: Move) {
+    const fromWin = windows.current.get(m.from.key)
+    const toWin = windows.current.get(m.to.key)
+    if (!fromWin || !toWin) return
+    const [left, arriving] = await Promise.all([
+      askFrameWindow(fromWin, 'doop:smart-scan', {}, SMART_SCAN_MS),
+      askFrameWindow(toWin, 'doop:smart-scan', {}, SMART_SCAN_MS),
+    ])
+    const fromScreen = smartScreen(m.from.key)
+    const toScreen = smartScreen(m.to.key)
+    if (moveRef.current !== m || !fromScreen || !toScreen) return
+    const fromLayers = sanitizeLayers(left?.layers)
+    const toLayers = sanitizeLayers(arriving?.layers)
+    if (!fromLayers.length || !toLayers.length) return
+    const timing = { duration: m.duration, easing: EASING }
+    postToFrame(toWin, {
+      type: 'doop:smart-play',
+      others: carryLayers(fromLayers, fromScreen, toScreen),
+      direction: 'in',
+      ...timing,
+    })
+    postToFrame(fromWin, {
+      type: 'doop:smart-play',
+      others: carryLayers(toLayers, toScreen, fromScreen),
+      direction: 'out',
+      ...timing,
+    })
+  }
+
+  /* a screen's document on the page: where its top-left is drawn and at what scale */
+  function smartScreen(key: number): SmartScreen | null {
+    const iframe = wrappers.current.get(key)?.querySelector('iframe')
+    if (!iframe?.offsetWidth) return null
+    const r = iframe.getBoundingClientRect()
+    return { left: r.left, top: r.top, scale: r.width / iframe.offsetWidth }
+  }
+
+  function playMove(m: Move) {
     const { incoming, outgoing } = transitionFrames(m.transition, m.back)
     const options: KeyframeAnimationOptions = { duration: m.duration, easing: EASING, fill: 'both' }
     const anims = [
@@ -448,7 +504,7 @@ export function PrototypePlayer({
     running.current = anims
     Promise.all(anims.map((a) => a.finished))
       .then(() => {
-        if (moveRef.current !== next) return
+        if (moveRef.current !== m) return
         running.current = []
         setMove(null)
       })
@@ -459,7 +515,8 @@ export function PrototypePlayer({
 
   function onOverlayReady(entry: Entry) {
     setReadyOverlays((ready) => new Set(ready).add(entry.key))
-    const { incoming } = transitionFrames(entry.transition, false)
+    /* an overlay has no screen of its own to move layers from */
+    const { incoming } = transitionFrames(entry.transition === 'smart' ? 'dissolve' : entry.transition, false)
     if (incoming.length)
       wrappers.current.get(entry.key)?.animate(incoming, { duration: entry.duration, easing: EASING, fill: 'both' })
   }
