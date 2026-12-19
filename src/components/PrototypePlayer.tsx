@@ -15,6 +15,8 @@ import {
 import { canCommentOpenCanvas, useStore } from '../lib/store'
 import { isDesktopShell } from '../lib/shell'
 import { takeSideButtons } from '../lib/sideButtons'
+import { pressedKey } from '../lib/keys'
+import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
 import { frameHtmlReady } from '../lib/pages'
 import { showFrames } from '../lib/ws'
 import { posthog } from '../lib/posthog'
@@ -36,7 +38,9 @@ import {
   saveProtoScaling,
   sideButtonMove,
   screenLayout,
+  stepZoom,
   transitionFrames,
+  zoomedLayout,
   type PagerPlace,
   type ProtoScaling,
   type ScreenLayout,
@@ -54,9 +58,13 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CommentIcon,
+  ExitFullScreenIcon,
   ExportIcon,
+  FullScreenIcon,
   HistoryIcon,
   HotspotIcon,
+  MinusIcon,
+  PlusIcon,
   ScalingIcon,
   XIcon,
 } from './ui/icons'
@@ -70,19 +78,22 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
 import { t as translate, useT } from '@/lib/i18n'
+import { usePlayerFullScreen } from '@/hooks/use-player-full-screen'
 
 /* One screen on the player's history stack: the frame it shows and how it
    arrived, so Back can play that transition in reverse. The key is unique per
    visit — going back mounts a fresh document, as a reload of that page would.
    The depth is the screen's position in the flow (0 for the start), which the
    browser history entries carry too, so a popstate knows where it landed even
-   when a screen repeats. */
+   when a screen repeats. The scroll is where its stage scroller stood when
+   the flow moved on from it, so Back lands there again. */
 interface Entry {
   key: number
   frameId: string
   transition: ProtoTransition
   duration: number
   depth: number
+  scroll?: { left: number; top: number }
   /** an overlay: where it opens and how it closes */
   overlay?: OverlaySettings
   /** an anchored overlay: its top-left in the base screen's design px */
@@ -185,10 +196,14 @@ export function PrototypePlayer({
      guess (the layout effect measures before the first paint) */
   const stageRef = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState<{ w: number; h: number } | null>(null)
+  /* what a vertical scrollbar takes from a scrolling screen's width (0 where
+     scrollbars overlay the content) */
+  const [scrollbar, setScrollbar] = useState(0)
   useLayoutEffect(() => {
     const stage = stageRef.current
     if (!stage) return
     const measure = () => setViewport({ w: stage.clientWidth, h: stage.clientHeight })
+    setScrollbar(scrollbarWidth(stage))
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(stage)
@@ -211,12 +226,19 @@ export function PrototypePlayer({
      Figma's does, and the next one brings them back; they keep their room,
      so the screens neither move nor rescale */
   const [chromeHidden, setChromeHidden] = useState(false)
+  const fullScreen = usePlayerFullScreen()
 
   const [scaling, setScalingState] = useState(readProtoScaling)
   const setScaling = (next: ProtoScaling) => {
     saveProtoScaling(next)
     setScalingState(next)
+    setZoom(1)
   }
+  /* the viewer's own zoom on top of the scaling (⌘+ / ⌘- / ⌘0, ⌘ or pinch
+     on the wheel, the bar's − % +): the browser's zoom only makes the
+     player fit the screen again */
+  const [zoom, setZoom] = useState(1)
+  const zoomBy = (direction: 1 | -1) => setZoom((z) => stepZoom(z, direction))
 
   function entryFor(
     frameId: string,
@@ -248,10 +270,10 @@ export function PrototypePlayer({
     if (!frameById(frameId)) return flash(translate('panels.protoScreenGone'))
     settle()
     const current = stackRef.current
-    const from = current.at(-1)!
+    const from = withScroll(current.at(-1)!)
     const to = entryFor(frameId, nextKey(), transition, duration, from.depth + 1)
     setOverlays([])
-    setStack([...current, to].slice(-MAX_HISTORY))
+    setStack([...current.slice(0, -1), from, to].slice(-MAX_HISTORY))
     setMove({ from, to, transition, duration, back: false, ready: false })
     if (syncUrl) history.pushState(protoHistoryState(frameId, to.depth), '', prototypeUrl(frameId))
   }
@@ -264,6 +286,12 @@ export function PrototypePlayer({
     const kept = stackRef.current.filter((e) => e.depth < depth)
     setOverlays([])
     setStack([...kept, entryFor(frameId, nextKey(), 'instant', 0, depth)].slice(-MAX_HISTORY))
+  }
+
+  /* the entry as its screen was left: same key, so its screen stays mounted */
+  function withScroll(entry: Entry): Entry {
+    const scroller = wrappers.current.get(entry.key)
+    return scroller ? { ...entry, scroll: { left: scroller.scrollLeft, top: scroller.scrollTop } } : entry
   }
 
   function prototypeUrl(frameId: string) {
@@ -327,10 +355,10 @@ export function PrototypePlayer({
   function baseGeometry(): { box: StageBox; scale: number } | null {
     const frame = frameById(stackRef.current.at(-1)!.frameId)
     if (!frame || !viewport) return null
-    const layout = screenLayout(frame, viewport, scaling)
+    const layout = zoomedLayout(screenLayout(frame, viewport, scaling, scrollbar), zoom, viewport)
     const width = Math.round(layout.width * layout.scale)
     const height = Math.round(layout.height * layout.scale)
-    const centred = scaling === 'fill' || scaling === 'fit'
+    const centred = !layout.scrolls
     const left = centred ? (viewport.w - width) / 2 : Math.max(0, (viewport.w - width) / 2)
     const top = centred ? (viewport.h - height) / 2 : Math.max(0, (viewport.h - height) / 2)
     return { box: { left, top, width, height }, scale: layout.scale }
@@ -415,10 +443,14 @@ export function PrototypePlayer({
       back()
   }
 
-  /* Escape: an open overlay closes first; then the screen's own key:Escape
-     interaction; then, over the editor, the player itself. Comment mode
-     goes before all of them: Esc leaves it as it does on the canvas */
+  /* Escape: full screen the player entered goes first; then comment mode,
+     which Esc leaves as it does on the canvas; then an open overlay; then
+     the screen's own key:Escape interaction; then, over the editor, the
+     player itself */
   function escape() {
+    /* the shell's window: a browser leaves its own full screen on Esc
+       before the page sees the key */
+    if (fullScreen.leave()) return
     if (commentingRef.current && canComment) return setCommenting(false)
     if (overlaysRef.current.length) return closeOverlay()
     const win = topWindow()
@@ -522,9 +554,9 @@ export function PrototypePlayer({
   }
 
   /* the latest handlers for the listeners below, which subscribe once */
-  const handlers = useRef({ escape, back, jumpTo, release, topWindow, commentKey, sideStep })
+  const handlers = useRef({ escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey, zoomKey })
   useLayoutEffect(() => {
-    handlers.current = { escape, back, jumpTo, release, topWindow, commentKey, sideStep }
+    handlers.current = { escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey, zoomKey }
   })
 
   useEffect(() => {
@@ -541,9 +573,12 @@ export function PrototypePlayer({
          arrow would nudge the selected frame, Delete would remove it) */
       e.stopPropagation()
       if (e.key === 'Escape') return handlers.current.escape()
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && handlers.current.zoomKey(e)) return
       if (e.repeat || e.metaKey || e.ctrlKey) return
       const win = handlers.current.topWindow()
-      if (e.key.toLowerCase() === 'c' && !e.altKey && !e.shiftKey && handlers.current.commentKey(win)) return
+      const letter = e.altKey || e.shiftKey ? '' : pressedKey(e)
+      if (letter === 'c' && handlers.current.commentKey(win)) return
+      if (letter === 'f' && handlers.current.fullScreenKey(win)) return
       postToFrame(win, { type: 'doop:proto-key', key: e.key })
     }
     const onUp = () => handlers.current.release()
@@ -600,6 +635,48 @@ export function PrototypePlayer({
     return true
   }
 
+  /** Like C, offer F to the screen before using the player shortcut. */
+  /* ⌘+ / ⌘- / ⌘0 zoom the screen, not the page (the browser's zoom only
+     makes the player fit it again) */
+  function zoomKey(e: KeyboardEvent): boolean {
+    const direction = e.key === '+' || e.key === '=' ? 1 : e.key === '-' ? -1 : e.key === '0' ? 0 : null
+    if (direction === null) return false
+    e.preventDefault()
+    if (direction === 0) setZoom(1)
+    else zoomBy(direction)
+    return true
+  }
+
+  /* ⌘ or ⌃ on the wheel (a trackpad pinch sends ⌃) zooms the screen: the
+     listener is not passive, so the browser's own zoom is held back */
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    let pending = 0
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return
+      e.preventDefault()
+      pending += e.deltaY
+      if (Math.abs(pending) < 40) return
+      setZoom((z) => stepZoom(z, pending < 0 ? 1 : -1))
+      pending = 0
+    }
+    stage.addEventListener('wheel', onWheel, { passive: false })
+    return () => stage.removeEventListener('wheel', onWheel)
+  }, [])
+
+  function fullScreenKey(win: Window | undefined): boolean {
+    if (!fullScreen.available) return false
+    if (!win) {
+      fullScreen.toggle()
+      return true
+    }
+    askKey(win, 'f')
+      .then((handled) => !handled && fullScreen.toggle())
+      .catch(console.error)
+    return true
+  }
+
   function flashHotspots() {
     for (const win of windows.current.values()) postToFrame(win, { type: 'doop:proto-hotspots' })
   }
@@ -615,7 +692,15 @@ export function PrototypePlayer({
   const shownFrame = frameById((move?.to ?? current).frameId)
   const baseFrame = frameById(current.frameId)
   const stage = viewport ?? { w: 0, h: 0 }
-  const baseScale = baseFrame ? screenLayout(baseFrame, stage, scaling).scale : 1
+  const layoutOf = (frame: Frame) => zoomedLayout(screenLayout(frame, stage, scaling, scrollbar), zoom, stage)
+  const baseScale = baseFrame ? layoutOf(baseFrame).scale : 1
+
+  /* a screen arriving by Back opens where it was left; any other starts at its top */
+  const arriving = move?.back ? move.to : null
+  useLayoutEffect(() => {
+    const at = arriving?.scroll
+    if (at) wrappers.current.get(arriving.key)?.scrollTo(at.left, at.top)
+  }, [arriving])
   // oxlint-disable-next-line react/refs -- baseGeometry reads stackRef, which setStack writes together with the state
   const baseBox = baseGeometry()?.box ?? { left: 0, top: 0, width: stage.w, height: stage.h }
   /* an overlay against an edge sits on the part of the screen in view */
@@ -625,14 +710,6 @@ export function PrototypePlayer({
     width: Math.min(stage.w, baseBox.left + baseBox.width) - Math.max(0, baseBox.left),
     height: Math.min(stage.h, baseBox.top + baseBox.height) - Math.max(0, baseBox.top),
   }
-  /* a screen larger than the player scrolls from its top-left corner, except
-     under Fill, which crops it around its centre (clipped, so nothing
-     can scroll it, not even focus) */
-  const screenPlacement =
-    scaling === 'fill' || scaling === 'fit'
-      ? 'place-content-center overflow-clip'
-      : 'place-items-center-safe overflow-auto'
-
   const screenProps = (entry: Entry) => ({
     entry,
     frame: frameById(entry.frameId),
@@ -651,6 +728,9 @@ export function PrototypePlayer({
     },
     /* a side button let go over a screen, the covered ones included: a press
        that began before a step can come up on the screen it left */
+    onFullScreen: () => {
+      if (topEntry()?.key === entry.key && fullScreen.available) fullScreen.toggle()
+    },
     onSideButton: sideStep,
     onMessage: (data: FrameMessage) => {
       /* a covered screen is switched off, but an action it sent before the
@@ -674,8 +754,12 @@ export function PrototypePlayer({
 
   return (
     <div
-      /* below the shell's tab strip, by the --app-inset contract (App.tsx) */
-      className="fixed inset-x-0 bottom-0 top-[var(--app-inset,0px)] z-[80] flex flex-col overflow-hidden bg-code"
+      /* below the shell's tab strip, by the --app-inset contract (App.tsx);
+         full screen, over it (the strip and the Windows caption buttons) */
+      className={cn(
+        'fixed inset-x-0 bottom-0 flex flex-col overflow-hidden bg-code',
+        fullScreen.on ? 'top-0 z-[960]' : 'top-[var(--app-inset,0px)] z-[80]',
+      )}
       role="dialog"
       aria-label={t('panels.protoAria', { name: shownFrame?.name ?? t('panels.protoMissingLower') })}
       /* hidden, the bar and the pager keep their room, and a click there
@@ -734,7 +818,20 @@ export function PrototypePlayer({
                 <CommentIcon size="rail" />
               </IconButton>
             )}
+            <ZoomControls zoom={zoom} onStep={zoomBy} onReset={() => setZoom(1)} />
             <ScalingMenu scaling={scaling} onChange={setScaling} />
+            {fullScreen.available && (
+              <IconButton
+                size="sm"
+                className={playerBtn}
+                aria-label={t(fullScreen.on ? 'panels.protoExitFullScreen' : 'panels.protoFullScreen')}
+                title={t(fullScreen.on ? 'panels.protoExitFullScreenTitle' : 'panels.protoFullScreenTitle')}
+                data-proto-full-screen=""
+                onClick={fullScreen.toggle}
+              >
+                {fullScreen.on ? <ExitFullScreenIcon size="rail" /> : <FullScreenIcon size="rail" />}
+              </IconButton>
+            )}
             {onClose && canvasId && (
               <IconButton
                 size="sm"
@@ -776,6 +873,7 @@ export function PrototypePlayer({
         >
           {(viewport ? base : []).map(({ entry, role }) => {
             const frame = frameById(entry.frameId)
+            const layout = frame ? layoutOf(frame) : undefined
             return (
               <div
                 key={entry.key}
@@ -783,7 +881,19 @@ export function PrototypePlayer({
                   if (el) wrappers.current.set(entry.key, el)
                   else wrappers.current.delete(entry.key)
                 }}
-                className={`absolute inset-0 grid ${screenPlacement}`}
+                className={cn(
+                  'absolute inset-0 grid',
+                  /* a screen larger than the player scrolls from its top-left
+                     corner (a long page under Auto only downwards: it is fitted
+                     to the width, so a rounding pixel must not add a sideways
+                     scrollbar); Fill's crop and Fit's letterbox are clipped,
+                     so nothing can scroll them, not even focus */
+                  layout?.scrolls === false
+                    ? 'place-content-center overflow-clip'
+                    : scaling === 'auto' && zoom <= 1
+                      ? 'place-items-center-safe overflow-x-clip overflow-y-auto'
+                      : 'place-items-center-safe overflow-auto',
+                )}
                 data-proto-screen={entry.frameId}
                 data-proto-role={role}
                 style={{
@@ -794,7 +904,7 @@ export function PrototypePlayer({
               >
                 <ProtoScreen
                   {...screenProps(entry)}
-                  layout={frame ? screenLayout(frame, stage, scaling) : undefined}
+                  layout={layout}
                   interactive={role !== 'from' && !overlays.length}
                   commenting={commentsOn && role === 'still' && !overlays.length}
                   onReady={onScreenReady}
@@ -949,6 +1059,9 @@ function PagerControls({ place, onStep }: { place: PagerPlace; onStep: (frameId:
 }
 
 const playerBtn = 'text-code-ink/80 hover:bg-white/10 hover:text-code-ink'
+/* the player's menus: above the player, which sits over every other layer of
+   the editor, and in full screen over the shell's tab strip too */
+const menuLayer = 'z-[970]'
 /* hidden UI keeps its room, so the screens stay put at the same scale */
 const chromeOff = 'invisible'
 
@@ -987,7 +1100,7 @@ function FrameMenu({
       <DropdownMenuContent
         width="lg"
         align="start"
-        className="z-[90] max-h-[min(70vh,480px)] overflow-y-auto"
+        className={cn(menuLayer, 'max-h-[min(70vh,480px)] overflow-y-auto')}
         data-proto-menu=""
         onKeyDown={(e) => e.stopPropagation()}
         onCloseAutoFocus={(e) => {
@@ -1020,6 +1133,50 @@ function FrameMenu({
   )
 }
 
+/** The viewer's zoom over the screen: out, the level (a click puts it back
+ *  to 100%), in. */
+function ZoomControls({
+  zoom,
+  onStep,
+  onReset,
+}: {
+  zoom: number
+  onStep: (direction: 1 | -1) => void
+  onReset: () => void
+}) {
+  const t = useT()
+  return (
+    <div className="hidden items-center md:flex" data-proto-zoom="">
+      <IconButton
+        size="sm"
+        className={playerBtn}
+        aria-label={t('panels.protoZoomOut')}
+        title={t('panels.protoZoomOutTitle')}
+        onClick={() => onStep(-1)}
+      >
+        <MinusIcon size="rail" />
+      </IconButton>
+      <Pressable
+        className="min-w-11 rounded-row px-1 text-center font-mono text-caption text-code-ink/80 hover:text-code-ink"
+        aria-label={t('panels.protoZoomReset')}
+        title={t('panels.protoZoomResetTitle')}
+        onClick={onReset}
+      >
+        {Math.round(zoom * 100)}%
+      </Pressable>
+      <IconButton
+        size="sm"
+        className={playerBtn}
+        aria-label={t('panels.protoZoomIn')}
+        title={t('panels.protoZoomInTitle')}
+        onClick={() => onStep(1)}
+      >
+        <PlusIcon size="rail" />
+      </IconButton>
+    </div>
+  )
+}
+
 /** How the player scales its screens: the two recommended choices, then
  *  the scaled ones. */
 function ScalingMenu({ scaling, onChange }: { scaling: ProtoScaling; onChange: (next: ProtoScaling) => void }) {
@@ -1032,10 +1189,9 @@ function ScalingMenu({ scaling, onChange }: { scaling: ProtoScaling; onChange: (
           <ScalingIcon size="rail" />
         </IconButton>
       </DropdownMenuTrigger>
-      {/* above the player, which sits over every other layer of the editor */}
       <DropdownMenuContent
         width="md"
-        className="z-[90]"
+        className={menuLayer}
         data-proto-menu=""
         onKeyDown={(e) => e.stopPropagation()}
         /* a closed menu hands the keys back to the prototype: the screen that
@@ -1051,6 +1207,9 @@ function ScalingMenu({ scaling, onChange }: { scaling: ProtoScaling; onChange: (
           <DropdownMenuCaption>{t('panels.protoScalingRecommended')}</DropdownMenuCaption>
           <DropdownMenuRadioItem value="actual">{t('panels.protoScaleActual')}</DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="responsive">{t('panels.protoScaleResponsive')}</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="auto" description={t('panels.protoScaleAutoHint')}>
+            {t('panels.protoScaleAuto')}
+          </DropdownMenuRadioItem>
           <DropdownMenuSeparator />
           <DropdownMenuCaption>{t('panels.protoScalingOther')}</DropdownMenuCaption>
           <DropdownMenuRadioItem value="fit-width">{t('panels.protoScaleFitWidth')}</DropdownMenuRadioItem>
@@ -1076,6 +1235,16 @@ function interactiveScreen(): HTMLIFrameElement | null {
       '[data-prototype-player] [data-proto-screen]:not([data-proto-role="from"]) iframe',
     )
   )
+}
+
+/** The width a vertical scrollbar takes inside `host`: 0 where scrollbars overlay the content. */
+function scrollbarWidth(host: HTMLElement): number {
+  const probe = document.createElement('div')
+  probe.style.cssText = 'position:absolute;visibility:hidden;overflow:scroll;width:100px;height:100px'
+  host.append(probe)
+  const width = probe.offsetWidth - probe.clientWidth
+  probe.remove()
+  return width
 }
 
 /** Whether one of the player's screens holds the keyboard focus. */
@@ -1105,6 +1274,7 @@ function ProtoScreen({
   register,
   onReady,
   onMessage,
+  onFullScreen,
   onSideButton,
   commenting,
 }: {
@@ -1119,19 +1289,21 @@ function ProtoScreen({
   onReady: (key: number) => void
   onMessage: (data: FrameMessage) => void
   /** a mouse's Back or Forward button let go over this screen */
+  onFullScreen: () => void
   onSideButton: (direction: SideButtonStep) => void
   /** the top screen while the viewer comments: clicks pin comments */
   commenting: boolean
+  /** a line for the player's own notice, which shows over the player where the canvas's toast cannot */
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [booted, setBooted] = useState(false)
   /* each document the runtime has shown: comment pins are located again */
   const [rendered, setRendered] = useState(0)
   const [shown, setShown] = useState(false)
-  const latest = useRef({ onReady, onMessage, onSideButton, register, takeFocus })
+  const latest = useRef({ onReady, onMessage, onFullScreen, onSideButton, register, takeFocus })
   const t = useT()
   useLayoutEffect(() => {
-    latest.current = { onReady, onMessage, onSideButton, register, takeFocus }
+    latest.current = { onReady, onMessage, onFullScreen, onSideButton, register, takeFocus }
   })
 
   /* the `doop:proto` switch this screen is waiting on, when its reply is
@@ -1148,6 +1320,7 @@ function ProtoScreen({
     let port: MessagePort | null = null
     function onPortMessage(ev: MessageEvent) {
       const relay = ev.data as RuntimePortMessage | undefined
+      if (relay?.event === 'prototype-fullscreen') return latest.current.onFullScreen()
       if (relay?.event !== 'side-button') return
       if (relay.direction === 'back' || relay.direction === 'forward') latest.current.onSideButton(relay.direction)
     }
@@ -1218,17 +1391,24 @@ function ProtoScreen({
 
   const { width, height, scale } = layout
   const box: CSSProperties = { width: Math.round(width * scale), height: Math.round(height * scale) }
+  /* enlarged, the document is drawn at a whole-number zoom, which Chromium
+     hands the iframe as pixel density, and the transform only shrinks it to
+     the exact scale: a transform alone stretched a 1x raster and blurred it
+     (the canvas's Stage does the same); other engines keep the transform */
+  const density = FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY && scale > 1 ? Math.ceil(scale - 1e-6) : 1
   return (
     <div className="relative overflow-hidden bg-white" style={box}>
-      <iframe
-        ref={iframeRef}
-        className="block border-none bg-white"
-        title={frame.name}
-        {...{ [DOOP_ATTR.protoFrame]: frame.id }}
-        sandbox="allow-scripts"
-        srcDoc={FRAME_BOOTSTRAP}
-        style={{ width, height, transform: `scale(${scale})`, transformOrigin: '0 0' }}
-      />
+      <div style={density > 1 ? { zoom: density, width, height } : { display: 'contents' }}>
+        <iframe
+          ref={iframeRef}
+          className="block border-none bg-white"
+          title={frame.name}
+          {...{ [DOOP_ATTR.protoFrame]: frame.id }}
+          sandbox="allow-scripts"
+          srcDoc={FRAME_BOOTSTRAP}
+          style={{ width, height, transform: `scale(${scale / density})`, transformOrigin: '0 0' }}
+        />
+      </div>
       <PrototypeComments
         frame={frame}
         iframeRef={iframeRef}

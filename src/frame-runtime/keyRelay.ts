@@ -41,9 +41,7 @@ type PressedKey = Record<KeyField, unknown> & {
 }
 
 function relayKey(ev: KeyboardEvent): void {
-  /* a playing screen's port carries its side buttons alone: the player takes
-     its keys from its own window and `doop:proto-key` */
-  if (!runtimePort || protoOn) return
+  if (!runtimePort) return
   if (!isTrusted(ev)) return
   const read = {} as Record<KeyField, unknown>
   /* indexed, not for…of: the array iterator is the design's to patch */
@@ -54,6 +52,8 @@ function relayKey(ev: KeyboardEvent): void {
      too: nothing in here types with them. A playing prototype keeps them
      (it is modal) */
   const plainMod = (k.metaKey || k.ctrlKey) && !k.altKey && !k.shiftKey
+  if (protoOn && (String(k.key).toLowerCase() !== 'f' || k.repeat || k.altKey || k.metaKey || k.ctrlKey || k.shiftKey))
+    return
   /* ⌃N is "next line" in a Mac's text: there only ⌘ makes N the shell's */
   const newCanvas = plainMod && String(k.key).toLowerCase() === 'n' && (!IS_MAC || (k.metaKey && !k.ctrlKey))
   const shellChord = newCanvas || (plainMod && /^(Digit[1-9]|Comma)$/.test(String(k.code)))
@@ -73,6 +73,15 @@ function relayKey(ev: KeyboardEvent): void {
   }
   /* relayKey listens for these two alone */
   const type = apply(readType, ev, []) as 'keydown' | 'keyup'
+  if (protoOn) {
+    /* Let key:f interactions and the design's own handlers take the key first. */
+    if (type === 'keydown') {
+      setTimeout(() => {
+        if (protoOn && runtimePort && !ev.defaultPrevented) sendToEditor({ event: 'prototype-fullscreen' })
+      }, 0)
+    }
+    return
+  }
   const mod = (k.metaKey || k.ctrlKey) && !k.altKey
   const letter = String(k.key).toLowerCase()
   /* ⌘C / ⌘X stay this document's: the page cannot see text selected in

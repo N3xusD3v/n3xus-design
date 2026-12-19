@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Frame as PuppeteerFrame, Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, frameBarrier, nextFrames, pagePerTest } from './browser'
@@ -268,8 +268,8 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       expect(await page.$eval('[data-prototype-player]', (el) => el.getBoundingClientRect().top)).toBe(40)
       const width = () => page.$eval('[data-proto-screen="home"] > div', (el) => el.getBoundingClientRect().width)
       /* the screens get 1000 × 660 less the bar and the pager, room for the 400 × 300 frame
-         nearly twice over, and Fit (the default) draws it at its design size, not larger */
-      expect(await width()).toBe(400)
+         nearly twice over, and Auto (the default) enlarges it to fill that height */
+      expect(await width()).toBe(Math.round(400 * ((660 - BAR - PAGER) / 300)))
       /* the bar sits above the screens and the pager below, never over them */
       const box = (selector: string) =>
         page.$eval(selector, (el) => {
@@ -318,7 +318,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       await pick('Responsive')
       await widthBecomes(1000)
     } finally {
-      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling-v2'))
     }
   })
 
@@ -397,7 +397,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
         }
       })
     const playAt = async (scaling: string) => {
-      await page.evaluate((s) => localStorage.setItem('doop:proto-scaling', s), scaling)
+      await page.evaluate((s) => localStorage.setItem('doop:proto-scaling-v2', s), scaling)
       await page.evaluate(() => (window as unknown as Fixture).play('big'))
       await screen('big')
       return measure()
@@ -425,8 +425,83 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       ] as const)
         expect(fit[edge]).toBeCloseTo(want, 0)
     } finally {
-      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling-v2'))
     }
+  })
+
+  it('fits a long page to the width under Auto, scrolls it, and starts each screen at its top', async () => {
+    const page3000 = (id: string, x: number, body: string): Frame => ({
+      ...frame(id, body, x),
+      width: 800,
+      height: 3000,
+    })
+    const long: Canvas = {
+      ...CANVAS,
+      frames: [
+        page3000('long', 0, '<button>Top</button><div style="height:2900px"></div>'),
+        page3000('next', 1000, '<button>Top</button>'),
+      ],
+    }
+    await page.setViewport({ width: 1000, height: 600 + BAR + PAGER })
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), long)
+    await page.evaluate(() => (window as unknown as Fixture).play('long'))
+    await screen('long')
+    const scroller = (id: string) => `[data-proto-screen="${id}"]`
+    const read = (id: string) =>
+      page.$eval(scroller(id), (el) => {
+        const box = el.firstElementChild!.getBoundingClientRect()
+        return { width: box.width, height: box.height, top: el.scrollTop, room: el.scrollHeight - el.clientHeight }
+      })
+    /* 800 × 3000 in 1000 × 600: whole it would draw at a fifth; Auto fills the
+       width (less a scrollbar) and scrolls the rest */
+    const at = await read('long')
+    expect(at.top).toBe(0)
+    expect(at.width).toBeGreaterThan(980)
+    expect(at.height / at.width).toBeCloseTo(3000 / 800, 2)
+    expect(at.room).toBeGreaterThanOrEqual(at.height - 600)
+
+    /* the wheel over the screen's document scrolls the page */
+    const iframe = (await page.$('iframe[data-doop-proto-frame="long"]'))!
+    const box = (await iframe.boundingBox())!
+    await page.mouse.move(box.x + 400, BAR + 300)
+    await page.mouse.wheel({ deltaY: 500 })
+    await page.waitForFunction((sel) => document.querySelector(sel)!.scrollTop > 0, {}, scroller('long'))
+
+    await page.$eval(scroller('long'), (el) => el.scrollTo(0, 1200))
+    await page.click('[aria-label="Next frame"]')
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'NEXT')
+    await screen('next')
+    expect((await read('next')).top).toBe(0)
+
+    /* Back lands where the page was left */
+    await page.click('[aria-label="Back"]')
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'LONG')
+    await screen('long')
+    expect((await read('long')).top).toBe(1200)
+  })
+
+  it('anchors a menu to its trigger after scrolling a scaled long page in Auto', async () => {
+    const trigger =
+      '<button id="trigger" style="margin-top:1200px" data-doop-on="click" data-doop-action="overlay:menu" data-doop-overlay-position="anchor" data-doop-overlay-offset="0,60">Menu</button>'
+    const canvas = {
+      ...CANVAS,
+      frames: [{ ...frame('long', trigger), width: 1250, height: 4000 }, frame('menu', '<button>Item</button>', 1500)],
+    }
+    await page.evaluate((canvas) => {
+      const fixture = window as unknown as Fixture
+      fixture.seed(canvas)
+      fixture.play('long')
+    }, canvas)
+    const long = await screen('long')
+    await page.$eval('[data-proto-screen="long"]', (el) => el.scrollTo(0, 850))
+    const base = (await (await page.$('iframe[data-doop-proto-frame="long"]'))!.boundingBox())!
+    const scale = base.width / 1250
+    expect(scale).toBeLessThan(1)
+    await clickUntil(long, '#trigger', async () => !!(await page.$('[data-proto-overlay="menu"]')))
+    await screen('menu')
+    const menu = (await (await page.$('[data-proto-overlay="menu"]'))!.boundingBox())!
+    expect(menu.y).toBeCloseTo(base.y + 1260 * scale, 0)
+    expect(menu.width).toBeCloseTo(400 * scale, 0)
   })
 
   it('closes on Escape when presenting over the editor', async () => {
@@ -436,6 +511,94 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
+  })
+
+  it('goes full screen from its button and F, leaving it on Esc before the player', async () => {
+    await page.evaluate(() => document.documentElement.style.setProperty('--app-inset', '40px'))
+    /* at its design size: puppeteer clicks into an out-of-process screen drawn
+       larger than that at the unscaled point */
+    await page.evaluate(() => localStorage.setItem('doop:proto-scaling-v2', 'fit'))
+    try {
+      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
+      await page.evaluate(() => (window as unknown as Fixture).play('home'))
+      await screen('home')
+      const fullScreen = () => page.evaluate(() => document.fullscreenElement === document.documentElement)
+      const label = () => page.$eval('[data-proto-full-screen]', (el) => el.getAttribute('aria-label'))
+      const top = () => page.$eval('[data-prototype-player]', (el) => el.getBoundingClientRect().top)
+      expect(await label()).toBe('Full screen')
+
+      await page.click('[data-proto-full-screen]')
+      await page.waitForFunction(() => document.fullscreenElement === document.documentElement)
+      await page.waitForFunction(
+        () => document.querySelector('[data-proto-full-screen]')?.getAttribute('aria-label') === 'Exit full screen',
+      )
+      /* over the shell's tab strip: the app inset no longer applies */
+      expect(await top()).toBe(0)
+
+      /* the first Esc leaves full screen, and only that */
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await page.keyboard.press('Escape')
+      await page.waitForFunction(() => !document.fullscreenElement)
+      await page.waitForFunction(
+        () => document.querySelector('[data-proto-full-screen]')?.getAttribute('aria-label') === 'Full screen',
+      )
+      expect(await page.evaluate(() => (window as unknown as Fixture).playerClosed)).toBe(false)
+      expect(await top()).toBe(40)
+
+      /* F goes full screen once the screen has no key:f of its own; Esc twice
+         leaves full screen, then the player */
+      await (await screen('home')).click('#blank')
+      await page.keyboard.press('f')
+      await page.waitForFunction(() => document.fullscreenElement === document.documentElement)
+      await page.keyboard.press('Escape')
+      await page.waitForFunction(() => !document.fullscreenElement)
+      expect(await page.evaluate(() => (window as unknown as Fixture).playerClosed)).toBe(false)
+      await page.keyboard.press('Escape')
+      await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
+      expect(await fullScreen()).toBe(false)
+    } finally {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling-v2'))
+    }
+  })
+
+  it('leaves full screen when the player closes', async () => {
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
+    await page.evaluate(() => (window as unknown as Fixture).play('home'))
+    await screen('home')
+    await page.click('[data-proto-full-screen]')
+    await page.waitForFunction(() => document.fullscreenElement === document.documentElement)
+    await page.click('[aria-label="Exit prototype"]')
+    await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
+    await page.waitForFunction(() => !document.fullscreenElement)
+  })
+
+  it('leaves F to a screen with a key:f interaction of its own', async () => {
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), {
+      ...CANVAS,
+      frames: CANVAS.frames.map((f) =>
+        f.id === 'home'
+          ? {
+              ...f,
+              html: doc(
+                `<button id="go">Open</button><div data-doop-on="key:f" data-doop-action="navigate:detail"></div>`,
+              ),
+            }
+          : f,
+      ),
+    })
+    await page.evaluate(() => (window as unknown as Fixture).play('home'))
+    await screen('home')
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    /* the runtime switches its triggers on a moment after the HTML lands */
+    await page.waitForFunction(() =>
+      (window as unknown as { messages: { type?: string; on?: boolean }[] }).messages.some(
+        (m) => m?.type === 'doop:proto-result' && m.on,
+      ),
+    )
+    await page.keyboard.press('f')
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
+    await sleep(500)
+    expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(false)
   })
 
   it('draws connectors and the flow start in Prototype mode only', async () => {
@@ -618,7 +781,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     const relayed = () =>
       page.evaluate(() => (window as unknown as Fixture).messages.filter((m) => m.type === 'doop:proto-wheel').length)
     try {
-      await page.evaluate(() => localStorage.setItem('doop:proto-scaling', 'actual'))
+      await page.evaluate(() => localStorage.setItem('doop:proto-scaling-v2', 'actual'))
       await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), tall)
       await page.evaluate(() => (window as unknown as Fixture).play('home'))
       const home = await screen('home')
@@ -654,7 +817,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       expect(await relayed()).toBe(count)
       expect(await scrolled()).toBe(before)
     } finally {
-      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling-v2'))
     }
   })
 
@@ -911,8 +1074,14 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       page.$$eval('[data-proto-overlay]', (els) => els.map((el) => el.getAttribute('data-proto-overlay')))
 
     beforeEach(async () => {
+      /* at design size, as the offsets below are; puppeteer clicks into an
+         out-of-process screen drawn larger than that at the unscaled point */
+      await page.evaluate(() => localStorage.setItem('doop:proto-scaling-v2', 'fit'))
       await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), DROPDOWN)
       await page.evaluate(() => (window as unknown as Fixture).play('home'))
+    })
+    afterEach(async () => {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling-v2'))
     })
 
     it('opens an anchored overlay at the trigger plus its offset, bare, and closes it on an outside click', async () => {
@@ -1172,30 +1341,34 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     })
 
     /* only the top screen takes input: the screen an overlay covers stays put */
-    const COVERED: Canvas = {
-      ...CANVAS,
-      frames: [
-        frame(
-          'home',
-          `<button id="help" data-doop-on="click" data-doop-action="overlay:menu">Help</button>
-           <div data-doop-on="delay:800" data-doop-action="navigate:detail"></div>
+    /* Only the delay test needs automatic navigation. In the focus test an
+       800ms timer can detach the home iframe before the first interaction. */
+    function coveredCanvas(withDelay: boolean): Canvas {
+      return {
+        ...CANVAS,
+        frames: [
+          frame(
+            'home',
+            `<button id="help" data-doop-on="click" data-doop-action="overlay:menu">Help</button>
+           ${withDelay ? '<div data-doop-on="delay:800" data-doop-action="navigate:detail"></div>' : ''}
            <div data-doop-on="key:k" data-doop-action="navigate:detail"></div>`,
-        ),
-        frame('detail', `<button id="back" data-doop-on="click" data-doop-action="back">Back</button>`, 500),
-        frame(
-          'menu',
-          `<button id="close" data-doop-on="click" data-doop-action="close-overlay">Close</button>
+          ),
+          frame('detail', `<button id="back" data-doop-on="click" data-doop-action="back">Back</button>`, 500),
+          frame(
+            'menu',
+            `<button id="close" data-doop-on="click" data-doop-action="close-overlay">Close</button>
            <button id="more" data-doop-on="click" data-doop-action="overlay:sheet">More</button>
            <div data-doop-on="key:k" data-doop-action="close-overlay"></div>`,
-          1000,
-        ),
-        frame(
-          'sheet',
-          `<button id="done" data-doop-on="click" data-doop-action="close-overlay">Done</button>
+            1000,
+          ),
+          frame(
+            'sheet',
+            `<button id="done" data-doop-on="click" data-doop-action="close-overlay">Done</button>
            <div data-doop-on="key:k" data-doop-action="close-overlay"></div>`,
-          1500,
-        ),
-      ],
+            1500,
+          ),
+        ],
+      }
     }
     const focusedScreen = () =>
       page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.doopProtoFrame)
@@ -1219,7 +1392,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     }
 
     it('runs only the top screen’s delays and keys while an overlay is open', async () => {
-      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), COVERED)
+      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), coveredCanvas(true))
       await page.evaluate(() => (window as unknown as Fixture).play('home'))
       const home = await screen('home')
       /* a real click focuses the screen that opens the overlay */
@@ -1240,7 +1413,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     })
 
     it('hands the focus back to the uncovered screen as nested overlays close', async () => {
-      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), COVERED)
+      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), coveredCanvas(false))
       await page.evaluate(() => (window as unknown as Fixture).play('home'))
       const home = await screen('home')
       await home.$eval('#help', (el) => (el as HTMLElement).focus())
