@@ -21,6 +21,8 @@ import {
   sanitizeInteraction,
   sanitizeRect,
   screenLayout,
+  stepZoom,
+  zoomedLayout,
   transitionFrames,
   pagerPlace,
 } from '../src/lib/prototypePlayer'
@@ -450,17 +452,26 @@ describe('player helpers', () => {
     expect(screenLayout(desktop, { w: 1440, h: 800 }, 'fit')).toEqual({ ...desktop, scale: 800 / 1024, scrolls: false })
   })
 
-  it('fits a long page to the width under Auto and scrolls it, never enlarged', () => {
+  it('fills the width with a long page under Auto and scrolls it, one device screen tall at most', () => {
     const window = { w: 1440, h: 800 }
-    /* a landing page: whole, it would shrink to an eighth */
+    /* a landing page: whole, it would shrink to an eighth; at the width it
+       would show less than a 16:9 screen of it, so it stops at that */
     expect(screenLayout({ width: 1280, height: 6385 }, window, 'auto')).toEqual({
       width: 1280,
       height: 6385,
-      scale: 1,
+      scale: 800 / 720,
       scrolls: true,
     })
-    /* a phone page: 1 / 19 whole, at its design width it scrolls */
-    expect(screenLayout({ width: 390, height: 14938 }, window, 'auto')).toMatchObject({ scale: 1, scrolls: true })
+    /* on a wide, tall monitor it fills the width */
+    expect(screenLayout({ width: 1280, height: 6385 }, { w: 1920, h: 1200 }, 'auto')).toMatchObject({
+      scale: 1.5,
+      scrolls: true,
+    })
+    /* a phone page stays phone-shaped: a 20:9 screen of it fills the height */
+    expect(screenLayout({ width: 390, height: 14938 }, window, 'auto')).toMatchObject({
+      scale: 800 / (390 * (20 / 9)),
+      scrolls: true,
+    })
     /* wider than the window: shrunk to the width the scrollbar leaves */
     expect(screenLayout({ width: 1280, height: 6385 }, { w: 1000, h: 800 }, 'auto', 15)).toMatchObject({
       scale: 985 / 1280,
@@ -472,21 +483,38 @@ describe('player helpers', () => {
     })
   })
 
-  it('keeps ordinary screens whole in Auto even when the viewport gets shorter', () => {
+  it('fills the player with ordinary screens in Auto, enlarged up to twice', () => {
     for (const frame of [
       { width: 390, height: 844 },
       { width: 360, height: 800 },
       { width: 1440, height: 1024 },
     ]) {
-      for (const h of [512, 632, 633, 800]) {
+      for (const h of [512, 632, 633, 800, 1400]) {
         const stage = { w: 1440, h }
-        expect(screenLayout(frame, stage, 'auto')).toEqual(screenLayout(frame, stage, 'fit'))
+        expect(screenLayout(frame, stage, 'auto')).toEqual({
+          ...frame,
+          scale: Math.min(2, Math.min(1440 / frame.width, h / frame.height)),
+          scrolls: false,
+        })
       }
     }
+    /* a tall page that fits whole at its design size is shown whole */
     expect(screenLayout({ width: 300, height: 900 }, { w: 600, h: 1000 }, 'auto')).toMatchObject({
-      scale: 1,
+      scale: 1000 / 900,
       scrolls: false,
     })
+  })
+
+  it('zooms a screen in steps and scrolls it past the stage', () => {
+    expect(stepZoom(1, 1)).toBe(1.1)
+    expect(stepZoom(1, -1)).toBe(0.9)
+    expect(stepZoom(4, 1)).toBe(4)
+    expect(stepZoom(0.5, -1)).toBe(0.5)
+    expect(stepZoom(1.3, -1)).toBe(1.25)
+    const fitted = screenLayout({ width: 400, height: 300 }, { w: 800, h: 600 }, 'auto')
+    expect(zoomedLayout(fitted, 1, { w: 800, h: 600 })).toBe(fitted)
+    expect(zoomedLayout(fitted, 1.5, { w: 800, h: 600 })).toMatchObject({ scale: 3, scrolls: true })
+    expect(zoomedLayout(fitted, 0.5, { w: 800, h: 600 })).toMatchObject({ scale: 1, scrolls: false })
   })
 })
 

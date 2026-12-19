@@ -16,6 +16,7 @@ import { canCommentOpenCanvas, useStore } from '../lib/store'
 import { isDesktopShell } from '../lib/shell'
 import { takeSideButtons } from '../lib/sideButtons'
 import { pressedKey } from '../lib/keys'
+import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
 import { frameHtmlReady } from '../lib/pages'
 import { showFrames } from '../lib/ws'
 import { posthog } from '../lib/posthog'
@@ -37,7 +38,9 @@ import {
   saveProtoScaling,
   sideButtonMove,
   screenLayout,
+  stepZoom,
   transitionFrames,
+  zoomedLayout,
   type PagerPlace,
   type ProtoScaling,
   type ScreenLayout,
@@ -60,6 +63,8 @@ import {
   FullScreenIcon,
   HistoryIcon,
   HotspotIcon,
+  MinusIcon,
+  PlusIcon,
   ScalingIcon,
   XIcon,
 } from './ui/icons'
@@ -227,7 +232,13 @@ export function PrototypePlayer({
   const setScaling = (next: ProtoScaling) => {
     saveProtoScaling(next)
     setScalingState(next)
+    setZoom(1)
   }
+  /* the viewer's own zoom on top of the scaling (⌘+ / ⌘- / ⌘0, ⌘ or pinch
+     on the wheel, the bar's − % +): the browser's zoom only makes the
+     player fit the screen again */
+  const [zoom, setZoom] = useState(1)
+  const zoomBy = (direction: 1 | -1) => setZoom((z) => stepZoom(z, direction))
 
   function entryFor(
     frameId: string,
@@ -344,7 +355,7 @@ export function PrototypePlayer({
   function baseGeometry(): { box: StageBox; scale: number } | null {
     const frame = frameById(stackRef.current.at(-1)!.frameId)
     if (!frame || !viewport) return null
-    const layout = screenLayout(frame, viewport, scaling, scrollbar)
+    const layout = zoomedLayout(screenLayout(frame, viewport, scaling, scrollbar), zoom, viewport)
     const width = Math.round(layout.width * layout.scale)
     const height = Math.round(layout.height * layout.scale)
     const centred = !layout.scrolls
@@ -543,9 +554,9 @@ export function PrototypePlayer({
   }
 
   /* the latest handlers for the listeners below, which subscribe once */
-  const handlers = useRef({ escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey })
+  const handlers = useRef({ escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey, zoomKey })
   useLayoutEffect(() => {
-    handlers.current = { escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey }
+    handlers.current = { escape, back, jumpTo, release, topWindow, commentKey, sideStep, fullScreenKey, zoomKey }
   })
 
   useEffect(() => {
@@ -562,6 +573,7 @@ export function PrototypePlayer({
          arrow would nudge the selected frame, Delete would remove it) */
       e.stopPropagation()
       if (e.key === 'Escape') return handlers.current.escape()
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && handlers.current.zoomKey(e)) return
       if (e.repeat || e.metaKey || e.ctrlKey) return
       const win = handlers.current.topWindow()
       const letter = e.altKey || e.shiftKey ? '' : pressedKey(e)
@@ -624,6 +636,35 @@ export function PrototypePlayer({
   }
 
   /** Like C, offer F to the screen before using the player shortcut. */
+  /* ⌘+ / ⌘- / ⌘0 zoom the screen, not the page (the browser's zoom only
+     makes the player fit it again) */
+  function zoomKey(e: KeyboardEvent): boolean {
+    const direction = e.key === '+' || e.key === '=' ? 1 : e.key === '-' ? -1 : e.key === '0' ? 0 : null
+    if (direction === null) return false
+    e.preventDefault()
+    if (direction === 0) setZoom(1)
+    else zoomBy(direction)
+    return true
+  }
+
+  /* ⌘ or ⌃ on the wheel (a trackpad pinch sends ⌃) zooms the screen: the
+     listener is not passive, so the browser's own zoom is held back */
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    let pending = 0
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return
+      e.preventDefault()
+      pending += e.deltaY
+      if (Math.abs(pending) < 40) return
+      setZoom((z) => stepZoom(z, pending < 0 ? 1 : -1))
+      pending = 0
+    }
+    stage.addEventListener('wheel', onWheel, { passive: false })
+    return () => stage.removeEventListener('wheel', onWheel)
+  }, [])
+
   function fullScreenKey(win: Window | undefined): boolean {
     if (!fullScreen.available) return false
     if (!win) {
@@ -651,7 +692,7 @@ export function PrototypePlayer({
   const shownFrame = frameById((move?.to ?? current).frameId)
   const baseFrame = frameById(current.frameId)
   const stage = viewport ?? { w: 0, h: 0 }
-  const layoutOf = (frame: Frame) => screenLayout(frame, stage, scaling, scrollbar)
+  const layoutOf = (frame: Frame) => zoomedLayout(screenLayout(frame, stage, scaling, scrollbar), zoom, stage)
   const baseScale = baseFrame ? layoutOf(baseFrame).scale : 1
 
   /* a screen arriving by Back opens where it was left; any other starts at its top */
@@ -777,6 +818,7 @@ export function PrototypePlayer({
                 <CommentIcon size="rail" />
               </IconButton>
             )}
+            <ZoomControls zoom={zoom} onStep={zoomBy} onReset={() => setZoom(1)} />
             <ScalingMenu scaling={scaling} onChange={setScaling} />
             {fullScreen.available && (
               <IconButton
@@ -848,7 +890,7 @@ export function PrototypePlayer({
                      so nothing can scroll them, not even focus */
                   layout?.scrolls === false
                     ? 'place-content-center overflow-clip'
-                    : scaling === 'auto'
+                    : scaling === 'auto' && zoom <= 1
                       ? 'place-items-center-safe overflow-x-clip overflow-y-auto'
                       : 'place-items-center-safe overflow-auto',
                 )}
@@ -865,7 +907,6 @@ export function PrototypePlayer({
                   layout={layout}
                   interactive={role !== 'from' && !overlays.length}
                   commenting={commentsOn && role === 'still' && !overlays.length}
-                  onNotice={flash}
                   onReady={onScreenReady}
                 />
               </div>
@@ -928,7 +969,6 @@ export function PrototypePlayer({
                     layout={frame ? { width: frame.width, height: frame.height, scale } : undefined}
                     interactive={index === overlays.length - 1}
                     commenting={commentsOn && index === overlays.length - 1}
-                    onNotice={flash}
                     onReady={() => onOverlayReady(entry)}
                   />
                 </div>
@@ -1093,6 +1133,50 @@ function FrameMenu({
   )
 }
 
+/** The viewer's zoom over the screen: out, the level (a click puts it back
+ *  to 100%), in. */
+function ZoomControls({
+  zoom,
+  onStep,
+  onReset,
+}: {
+  zoom: number
+  onStep: (direction: 1 | -1) => void
+  onReset: () => void
+}) {
+  const t = useT()
+  return (
+    <div className="hidden items-center md:flex" data-proto-zoom="">
+      <IconButton
+        size="sm"
+        className={playerBtn}
+        aria-label={t('panels.protoZoomOut')}
+        title={t('panels.protoZoomOutTitle')}
+        onClick={() => onStep(-1)}
+      >
+        <MinusIcon size="rail" />
+      </IconButton>
+      <Pressable
+        className="min-w-11 rounded-row px-1 text-center font-mono text-caption text-code-ink/80 hover:text-code-ink"
+        aria-label={t('panels.protoZoomReset')}
+        title={t('panels.protoZoomResetTitle')}
+        onClick={onReset}
+      >
+        {Math.round(zoom * 100)}%
+      </Pressable>
+      <IconButton
+        size="sm"
+        className={playerBtn}
+        aria-label={t('panels.protoZoomIn')}
+        title={t('panels.protoZoomInTitle')}
+        onClick={() => onStep(1)}
+      >
+        <PlusIcon size="rail" />
+      </IconButton>
+    </div>
+  )
+}
+
 /** How the player scales its screens: the two recommended choices, then
  *  the scaled ones. */
 function ScalingMenu({ scaling, onChange }: { scaling: ProtoScaling; onChange: (next: ProtoScaling) => void }) {
@@ -1193,7 +1277,6 @@ function ProtoScreen({
   onFullScreen,
   onSideButton,
   commenting,
-  onNotice,
 }: {
   entry: Entry
   frame: Frame | undefined
@@ -1211,7 +1294,6 @@ function ProtoScreen({
   /** the top screen while the viewer comments: clicks pin comments */
   commenting: boolean
   /** a line for the player's own notice, which shows over the player where the canvas's toast cannot */
-  onNotice: (message: string) => void
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [booted, setBooted] = useState(false)
@@ -1309,17 +1391,24 @@ function ProtoScreen({
 
   const { width, height, scale } = layout
   const box: CSSProperties = { width: Math.round(width * scale), height: Math.round(height * scale) }
+  /* enlarged, the document is drawn at a whole-number zoom, which Chromium
+     hands the iframe as pixel density, and the transform only shrinks it to
+     the exact scale: a transform alone stretched a 1x raster and blurred it
+     (the canvas's Stage does the same); other engines keep the transform */
+  const density = FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY && scale > 1 ? Math.ceil(scale - 1e-6) : 1
   return (
     <div className="relative overflow-hidden bg-white" style={box}>
-      <iframe
-        ref={iframeRef}
-        className="block border-none bg-white"
-        title={frame.name}
-        {...{ [DOOP_ATTR.protoFrame]: frame.id }}
-        sandbox="allow-scripts"
-        srcDoc={FRAME_BOOTSTRAP}
-        style={{ width, height, transform: `scale(${scale})`, transformOrigin: '0 0' }}
-      />
+      <div style={density > 1 ? { zoom: density, width, height } : { display: 'contents' }}>
+        <iframe
+          ref={iframeRef}
+          className="block border-none bg-white"
+          title={frame.name}
+          {...{ [DOOP_ATTR.protoFrame]: frame.id }}
+          sandbox="allow-scripts"
+          srcDoc={FRAME_BOOTSTRAP}
+          style={{ width, height, transform: `scale(${scale / density})`, transformOrigin: '0 0' }}
+        />
+      </div>
       <PrototypeComments
         frame={frame}
         iframeRef={iframeRef}
@@ -1328,7 +1417,6 @@ function ProtoScreen({
         height={height}
         rendered={rendered}
         commenting={commenting}
-        onNotice={onNotice}
       />
     </div>
   )

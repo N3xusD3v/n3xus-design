@@ -139,8 +139,8 @@ export function fitScale(frame: { width: number; height: number }, viewport: { w
   return Math.min(viewport.w / frame.width, viewport.h / frame.height)
 }
 
-/** Auto fits ordinary screens whole and lets long pages scroll at their design
- *  width or narrower. The explicit modes always keep the viewer's choice. */
+/** Auto fills the player with a screen and lets long pages scroll (autoLayout).
+ *  The explicit modes always keep the viewer's choice. */
 const PROTO_SCALINGS = ['auto', 'actual', 'responsive', 'fit-width', 'fit', 'fill'] as const
 export type ProtoScaling = (typeof PROTO_SCALINGS)[number]
 
@@ -151,7 +151,9 @@ export function isProtoScaling(value: unknown): value is ProtoScaling {
 }
 
 /* Per browser, like the panel layout: it is how this device plays prototypes. */
-const PROTO_SCALING_STORAGE_KEY = 'doop:proto-scaling'
+/* v2: the old key held 'fit', the default before Auto, which drew a long
+   page as a thin strip; everyone starts again on Auto */
+const PROTO_SCALING_STORAGE_KEY = 'doop:proto-scaling-v2'
 
 export function readProtoScaling(): ProtoScaling {
   try {
@@ -184,9 +186,41 @@ export interface StageLayout extends ScreenLayout {
   scrolls: boolean
 }
 
-/* Use the design's proportions so a window resize cannot switch modes.
-   A 20:9 phone still fits whole. Taller pages scroll if they need to. */
-const LONG_PAGE_ASPECT = 20 / 9
+/* Auto never enlarges past this: an HTML screen stays crisp (the player
+   draws it at a whole-number zoom, see ProtoScreen), but bigger than twice
+   its design size it only reads huge. */
+const MAX_AUTO_SCALE = 2
+
+/** The design px a device of this width shows at once (a phone 20:9 tall,
+ *  anything wider at least a 16:9 screen), and the height past which a screen
+ *  counts as a long page that scrolls rather than one to fit whole (a phone's
+ *  20:9, a tablet's about 3:4 portrait, a desktop's 5:4). From the design
+ *  alone, so a window resize cannot switch modes. */
+function deviceScreen(width: number): { visible: number; longPast: number } {
+  if (width < 600) return { visible: width * (20 / 9), longPast: width * (20 / 9) }
+  return { visible: width * (9 / 16), longPast: width * (width < 1024 ? 1.45 : 0.8) }
+}
+
+/** Auto, as Figma, Framer and ProtoPie present: a screen that fits a device
+ *  is scaled to fill the player whole, enlarged too (up to MAX_AUTO_SCALE); a
+ *  long page fills the width and scrolls, but never so large that less than
+ *  one device screen of it shows at once (a phone page stays phone-shaped). */
+export function autoLayout(
+  frame: { width: number; height: number },
+  viewport: { w: number; h: number },
+  scrollbar = 0,
+): { scale: number; scrolls: boolean } {
+  const { visible, longPast } = deviceScreen(frame.width)
+  const whole = fitScale(frame, viewport)
+  /* a page that fits whole at its design size or larger is shown whole */
+  if (whole < 1 && frame.height > longPast * 1.05) {
+    const widthScale = Math.max(1, viewport.w - scrollbar) / frame.width
+    const screenCap = viewport.h / Math.min(frame.height, visible)
+    const scale = Math.min(widthScale, screenCap, MAX_AUTO_SCALE)
+    if (frame.height * scale > viewport.h) return { scale, scrolls: true }
+  }
+  return { scale: Math.min(MAX_AUTO_SCALE, whole), scrolls: false }
+}
 
 /** `scrollbar`: the width a vertical scrollbar takes from a scrolling
  *  stage, so a long page fitted to the width leaves it room. */
@@ -207,16 +241,8 @@ export function screenLayout(
       return { ...size, scale: viewport.w / frame.width, scrolls: true }
     case 'fill':
       return { ...size, scale: Math.max(viewport.w / frame.width, viewport.h / frame.height), scrolls: false }
-    case 'auto': {
-      if (frame.height / frame.width > LONG_PAGE_ASPECT) {
-        const widthScale = Math.min(1, viewport.w / frame.width)
-        if (frame.height * widthScale > viewport.h) {
-          const available = Math.max(1, viewport.w - scrollbar)
-          return { ...size, scale: Math.min(1, available / frame.width), scrolls: true }
-        }
-      }
-      return { ...size, scale: Math.min(1, fitScale(frame, viewport)), scrolls: false }
-    }
+    case 'auto':
+      return { ...size, ...autoLayout(frame, viewport, scrollbar) }
     case 'fit':
       return { ...size, scale: Math.min(1, fitScale(frame, viewport)), scrolls: false }
   }
@@ -327,4 +353,22 @@ export function pagerPlace(canvas: Pick<Canvas, 'id' | 'pages' | 'frames'>, fram
     prev: frames[at - 1]?.id ?? null,
     next: frames[at + 1]?.id ?? null,
   }
+}
+
+/** The player's zoom steps, as a browser's: the viewer's own zoom on top of
+ *  the scaling, since the browser's zoom only makes the player re-fit. */
+export const PROTO_ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4] as const
+
+/** The next zoom step in `direction` (1 in, -1 out) from `zoom`. */
+export function stepZoom(zoom: number, direction: 1 | -1): number {
+  const steps = direction > 0 ? PROTO_ZOOMS : [...PROTO_ZOOMS].reverse()
+  return steps.find((z) => (direction > 0 ? z > zoom + 1e-6 : z < zoom - 1e-6)) ?? zoom
+}
+
+/** A screen's layout with the viewer's zoom on top: past the stage it scrolls. */
+export function zoomedLayout(layout: StageLayout, zoom: number, viewport: { w: number; h: number }): StageLayout {
+  if (zoom === 1) return layout
+  const scale = layout.scale * zoom
+  const over = layout.width * scale > viewport.w + 0.5 || layout.height * scale > viewport.h + 0.5
+  return { ...layout, scale, scrolls: layout.scrolls || over }
 }
