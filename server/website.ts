@@ -10,6 +10,8 @@ import { WebsiteCaptureUnavailableError } from './websiteAccess.ts'
 export interface WebsiteView {
   /** JPEG screenshot of the top of the page at desktop width. */
   screenshot: Buffer
+  /** The live page, when the passive render lost visible content. */
+  liveScreenshot?: Buffer
   finalUrl: string
   title: string
   description: string
@@ -19,13 +21,15 @@ export interface WebsiteView {
   /** True when the page is taller than the screenshot shows. */
   shotCropped: boolean
   pageHeight: number
+  /** What the capture may be missing, if anything. */
+  notes?: string[]
 }
 
 export async function viewWebsite(raw: string): Promise<WebsiteView> {
   const imported = await importPage(raw, { includePreview: true })
   const preview = imported.preview
   if (!preview) throw new WebsiteCaptureUnavailableError('Doop could not render the acquired webpage HTML')
-  return { title: imported.title, ...preview }
+  return { title: imported.title, ...preview, ...(imported.notes ? { notes: imported.notes } : {}) }
 }
 
 /** URLs and bare domains mentioned in work-request text — the harness nudges

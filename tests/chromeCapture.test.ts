@@ -13,7 +13,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-function capture(markup: string, width = 1200, height = 900) {
+function capture(markup: string, width = 1200, height = 900, extra: Record<string, string> = {}) {
   document.body.innerHTML = markup
   vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(width)
   vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(height)
@@ -25,11 +25,12 @@ function capture(markup: string, width = 1200, height = 900) {
   })
   const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
   const captureWindow: { __doopCapture?: (mode: string) => void; __doopCaptureCleanup?: () => void } = {}
-  const properties = ['color', '-webkit-user-modify', 'user-select']
+  const properties = ['color', '-webkit-user-modify', 'user-select', ...Object.keys(extra)]
   const values: Record<string, string> = {
     color: 'rgb(255, 0, 0)',
     '-webkit-user-modify': 'read-only',
     'user-select': 'none',
+    ...extra,
   }
   runInNewContext(script, {
     window: captureWindow,
@@ -45,7 +46,7 @@ function capture(markup: string, width = 1200, height = 900) {
       Object.assign([...properties], {
         display: 'block',
         position: 'static',
-        getPropertyValue: (property: string) => values[property],
+        getPropertyValue: (property: string) => values[property] ?? '',
       }),
   })
   captureWindow.__doopCapture!('page')
@@ -66,6 +67,27 @@ describe('Chrome capture script', () => {
     expect(paragraph.style.color).toBe('rgb(255, 0, 0)')
     expect(paragraph.style.getPropertyValue('-webkit-user-modify')).toBe('')
     expect(paragraph.style.getPropertyValue('user-select')).toBe('')
+  })
+
+  it('writes only the styles that change how an element looks', () => {
+    const { writeText } = capture('<p>Hello <b>you</b></p>', 1200, 900, {
+      '--brand': '#f00',
+      'inline-size': '10px',
+      'transform-origin': '5px 5px',
+      transform: 'none',
+      height: '0px',
+      'border-top-style': 'solid',
+      'border-top-width': '0px',
+    })
+    const result = parseWebCapture(writeText.mock.calls[0]![0])
+    const bold = new DOMParser().parseFromString(result.html, 'text/html').querySelector('b')!
+    expect(bold.style.color).toBe('rgb(255, 0, 0)')
+    expect(bold.style.height).toBe('0px')
+    expect(bold.style.borderTopWidth).toBe('0px')
+    expect(result.html).not.toContain('--brand')
+    expect(result.html).not.toContain('inline-size')
+    expect(result.html).not.toContain('transform-origin')
+    expect(document.querySelector('iframe')).toBeNull()
   })
 
   it('preserves control types without exporting form values or checked state', () => {

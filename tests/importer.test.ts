@@ -182,6 +182,10 @@ describe('website page discovery helpers', () => {
 })
 
 describe('webpage capture', () => {
+  const css = (body: string) => new Response(body, { headers: { 'content-type': 'text/css' } })
+  const blocked = (status = 200) =>
+    new Response('<html>challenge</html>', { status, headers: { 'content-type': 'text/html' } })
+
   it('uses direct Chromium for bare domains when Context.dev is not configured', async () => {
     const page = stubPage()
 
@@ -189,7 +193,7 @@ describe('webpage capture', () => {
 
     expect(page.goto).toHaveBeenCalledWith('https://example.com/pricing', {
       waitUntil: 'networkidle2',
-      timeout: 30_000,
+      timeout: 22_000,
     })
     expect(page.screenshot).not.toHaveBeenCalled()
     expect(imported).not.toHaveProperty('preview')
@@ -199,6 +203,85 @@ describe('webpage capture', () => {
     expect(importedPageSource(imported.html)).toBe('https://example.com/pricing')
     expect(browserMocks.openIsolatedPage).toHaveBeenCalledOnce()
     expect(page.close).toHaveBeenCalledOnce()
+  })
+
+  /** A live page whose stylesheets the browser loaded itself, as `loaded` (URL → CSS). */
+  const stubLivePageWithSheets = (sheets: string[], loaded: Record<string, string>) => {
+    const page = stubPage({
+      snapshot: { sheets, title: 'Live', height: 777, html: '<html><head></head><body>Live</body></html>' },
+    })
+    page.on.mockImplementation((event: string, listener: (response: unknown) => void) => {
+      if (event === 'response') {
+        for (const [url, body] of Object.entries(loaded)) {
+          const request = {
+            url: () => url,
+            resourceType: () => 'stylesheet',
+            redirectChain: () => [],
+            isNavigationRequest: () => false,
+          }
+          listener({ request: () => request, ok: () => true, url: () => url, text: async () => body })
+        }
+      }
+      return page
+    })
+    return page
+  }
+
+  it('reuses the stylesheets a live page loaded instead of downloading them again', async () => {
+    stubLivePageWithSheets(['https://cdn.example/app.css'], {
+      'https://cdn.example/app.css': "@import url('/base.css'); body { background: url(bg.png) }",
+      'https://cdn.example/base.css': 'html { color: red }',
+    })
+
+    const imported = await importPage('https://example.com')
+
+    expect(publicUrlMocks.fetchPinned).not.toHaveBeenCalled()
+    expect(imported.html).toContain('html { color: red }')
+    expect(imported.html).toContain('url(https://cdn.example/bg.png)')
+    expect(imported).not.toHaveProperty('notes')
+  })
+
+  it('keeps a live page when one of its stylesheets is unavailable, and says so', async () => {
+    publicUrlMocks.fetchPinned.mockImplementation(async () => blocked(403))
+    stubLivePageWithSheets(['https://cdn.example/app.css', 'https://cdn.example/gone.css'], {
+      'https://cdn.example/app.css': "@import url('/gone-too.css'); body { color: red }",
+    })
+
+    const imported = await importPage('https://example.com')
+
+    expect(imported.html).toContain('body { color: red }')
+    expect(imported.notes).toEqual([expect.stringContaining('1 of 2 stylesheets')])
+  })
+
+  it('still rejects a live page none of whose stylesheets can be loaded', async () => {
+    publicUrlMocks.fetchPinned.mockImplementation(async () => blocked(403))
+    const page = stubLivePageWithSheets(['https://cdn.example/a.css', 'https://cdn.example/b.css'], {})
+
+    await expect(importPage('https://example.com')).rejects.toThrow('stylesheets could not be fully loaded')
+    expect(page.close).toHaveBeenCalledOnce()
+  })
+
+  it('takes the snapshot again when the page navigates under the capture', async () => {
+    const page = stubPage()
+    page.evaluate.mockReset()
+    page.evaluate
+      .mockRejectedValueOnce(new Error('Execution context was destroyed'))
+      .mockRejectedValueOnce(new Error('Execution context was destroyed'))
+      .mockResolvedValueOnce({ sheets: [], title: 'Landed', height: 500, html: '<html><head></head></html>' })
+
+    await expect(importPage('https://example.com')).resolves.toMatchObject({ title: 'Landed' })
+  })
+
+  it('hands over the live picture when the passive snapshot lost most of it', async () => {
+    const page = stubPage({ preview: { description: '', text: 'Menu', pageHeight: 900 } })
+    page.screenshot.mockReset()
+    page.screenshot.mockResolvedValueOnce(Buffer.alloc(1_000)).mockResolvedValueOnce(Buffer.alloc(300))
+
+    const imported = await importPage('https://example.com', { includePreview: true })
+
+    expect(imported.preview?.liveScreenshot?.byteLength).toBe(1_000)
+    expect(imported.preview?.screenshot.byteLength).toBe(300)
+    expect(imported.notes).toEqual([expect.stringContaining('live page')])
   })
 
   it('uses Context.dev HTML without navigating Chromium when configured', async () => {
@@ -244,9 +327,6 @@ describe('webpage capture', () => {
     expect(browserMocks.openIsolatedPage).not.toHaveBeenCalled()
   })
 
-  const css = (body: string) => new Response(body, { headers: { 'content-type': 'text/css' } })
-  const blocked = (status = 200) =>
-    new Response('<html>challenge</html>', { status, headers: { 'content-type': 'text/html' } })
   const stubContextPageWithSheets = (sheets: string[], prune?: (css: string) => { css: string; html?: string }) => {
     contextMocks.configured.mockReturnValue(true)
     contextMocks.scrape.mockResolvedValue({
@@ -523,7 +603,8 @@ describe('webpage capture', () => {
       'The acquired webpage rendered empty',
     )
 
-    expect(page.screenshot).not.toHaveBeenCalled()
+    /* only the reference picture of the live page */
+    expect(page.screenshot).toHaveBeenCalledOnce()
     expect(browserMocks.openIsolatedPage).toHaveBeenCalledTimes(2)
     expect(page.close).toHaveBeenCalledTimes(2)
   })

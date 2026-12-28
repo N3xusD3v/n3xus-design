@@ -6,8 +6,11 @@ import { TimeoutError, type HTTPResponse, type Page } from 'puppeteer-core'
 export class WebsiteCaptureUnavailableError extends Error {
   readonly reason: string
 
-  constructor(reason: string) {
-    super(`${reason}, so Doop could not capture the page. Try another public URL or use screenshots as references.`)
+  constructor(reason: string, options?: ErrorOptions) {
+    super(
+      `${reason}, so Doop could not capture the page. Try another public URL or use screenshots as references.`,
+      options,
+    )
     this.reason = reason
 
     this.name = 'WebsiteCaptureUnavailableError'
@@ -73,13 +76,15 @@ export function trackMainDocumentResponse(page: Page): {
 }
 
 /** Navigate while preserving the final main-document response for access
- * checks. Read-only viewing may keep a partially rendered page after a plain
- * timeout; imports fail instead of persisting an incomplete snapshot. */
+ * checks. A site that answered but never goes quiet (polling, streaming,
+ * video) times out with a perfectly usable page on screen: callers that can
+ * use it tolerate the timeout and are told about it. A site that never
+ * answered still fails. */
 export async function navigateWebsitePage(
   page: Page,
   url: string,
   options: NonNullable<Parameters<Page['goto']>[1]>,
-  behavior: { settleMs?: number; tolerateTimeout?: boolean } = {},
+  behavior: { settleMs?: number; tolerateTimeout?: boolean; onTimeout?: () => void } = {},
 ): Promise<HTTPResponse | null> {
   const tracker = trackMainDocumentResponse(page)
   let navigationError: unknown
@@ -97,9 +102,10 @@ export async function navigateWebsitePage(
 
   if (navigationError) {
     if (navigationError instanceof TimeoutError) {
-      if (!behavior.tolerateTimeout) {
+      if (!behavior.tolerateTimeout || !tracker.latest()) {
         throw new WebsiteCaptureUnavailableError("The page did not finish loading in Doop's automated browser")
       }
+      behavior.onTimeout?.()
     } else {
       throw new WebsiteCaptureUnavailableError("The page could not load in Doop's automated browser")
     }

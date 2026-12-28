@@ -1871,6 +1871,9 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         const result = {
           content: [
             { type: 'image' as const, data: site.screenshot.toString('base64'), mimeType: 'image/jpeg' },
+            ...(site.liveScreenshot
+              ? [{ type: 'image' as const, data: site.liveScreenshot.toString('base64'), mimeType: 'image/jpeg' }]
+              : []),
             {
               type: 'text' as const,
               text:
@@ -1879,6 +1882,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
                 (site.shotCropped
                   ? `\nNote: the page is ${site.pageHeight}px tall — the screenshot shows only the top portion.`
                   : '') +
+                (site.notes?.map((note) => `\nNote: ${note}`).join('') ?? '') +
                 `\n\nVisible page text${site.textTruncated ? ' (truncated)' : ''}:\n${site.text}`,
             },
           ],
@@ -1929,6 +1933,9 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         const content: Array<{ type: 'image'; data: string; mimeType: string } | { type: 'text'; text: string }> = []
         if (preview) {
           content.push({ type: 'image', data: preview.screenshot.toString('base64'), mimeType: 'image/jpeg' })
+          if (preview.liveScreenshot) {
+            content.push({ type: 'image', data: preview.liveScreenshot.toString('base64'), mimeType: 'image/jpeg' })
+          }
         }
         content.push({
           type: 'text',
@@ -1947,6 +1954,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
             (preview?.shotCropped
               ? `\nThe source page is ${preview.pageHeight}px tall; the preview shows its top 4000px.`
               : '') +
+            (imported.notes?.map((note) => `\nNote: ${note}`).join('') ?? '') +
             (preview ? `\n\nVisible source text${preview.textTruncated ? ' (truncated)' : ''}:\n${preview.text}` : '') +
             '\n\nThe editable snapshot is now on the canvas. If it is source material for a separate design, leave it unchanged; if the import itself is the requested deliverable, it is ready to use or edit.',
         })

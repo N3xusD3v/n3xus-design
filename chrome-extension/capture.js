@@ -1,5 +1,65 @@
 ;(() => {
   if (window.__doopCapture) return
+
+  /* Properties a child takes from its parent unless told otherwise. */
+  const INHERITED =
+    /^(-webkit-|color$|color-scheme|accent-color|caret-color|font|line-height|letter-spacing|word-|text-(?!decoration|overflow)|white-space|overflow-wrap|direction|visibility|cursor|list-style|quotes|border-(collapse|spacing)|caption-side|empty-cells|hyphen|tab-size|orphans|widows|fill|stroke|paint-order|clip-rule|marker|pointer-events|image-rendering|writing-mode|ruby-|math-|dominant-baseline|shape-rendering|color-(interpolation|rendering)|interpolate-size|speak|print-color-adjust|scrollbar-color)/
+  /* Every one of these restates a physical property (width, margin-top…). */
+  const LOGICAL = /(^|-)(inline|block)(-|$)/
+
+  /* What elements look like with no page styles, read in an empty frame.
+     Writing out all ~400 computed properties of every element put ordinary
+     pages past the 3 MB a capture may weigh. */
+  const createBaseline = () => {
+    const frame = document.createElement('iframe')
+    frame.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden'
+    document.documentElement.append(frame)
+    const view = frame.contentWindow
+    const doc = frame.contentDocument
+    if (!view || !doc?.body) {
+      frame.remove()
+      return null
+    }
+    const known = new Map()
+    const of = (tag, namespace) => {
+      const key = `${namespace || ''} ${tag}`
+      if (!known.has(key)) {
+        const sample = namespace ? doc.createElementNS(namespace, tag) : doc.createElement(tag)
+        doc.body.append(sample)
+        const computed = view.getComputedStyle(sample)
+        known.set(key, new Map([...computed].map((prop) => [prop, computed.getPropertyValue(prop)])))
+        sample.remove()
+      }
+      return known.get(key)
+    }
+    return { of, remove: () => frame.remove() }
+  }
+
+  /* Whether the element looks the same with this declaration left out. When
+     in doubt the answer is no: a longer capture beats a wrong one. */
+  const isImplied = (prop, value, source, computed, parentStyle, baseline) => {
+    if (LOGICAL.test(prop)) return true
+    if (prop === 'd' && source.hasAttribute('d')) return true
+    if (prop === 'transform-origin')
+      return ['transform', 'rotate', 'scale'].every((name) => /^(none)?$/.test(computed.getPropertyValue(name)))
+    if (prop === 'perspective-origin') return computed.getPropertyValue('perspective') === 'none'
+    /* the value read back is not the initial one: a line of no style reads as
+       0 wide but turns 3px once it has one, and an automatic size reads as
+       the size it came to */
+    const line = /^(border-(?:top|right|bottom|left)|outline|column-rule)-width$/.exec(prop)
+    if (line) return computed.getPropertyValue(`${line[1]}-style`) === 'none'
+    if (/^(min-)?(width|height)$/.test(prop)) return value === 'auto'
+    if (!baseline || !parentStyle) return false
+    const plain = baseline.of('div').get(prop)
+    const byTag = baseline.of(source.localName, source.namespaceURI).get(prop)
+    /* the browser styles this tag itself, often relative to the font size */
+    if (plain === undefined || byTag !== plain) return false
+    if (INHERITED.test(prop)) return value === parentStyle.get(prop)
+    /* these follow the element's own text colour */
+    if (prop.endsWith('-color') && prop !== 'background-color') return value === computed.getPropertyValue('color')
+    return value === plain
+  }
+
   window.__doopCapture = (mode) => {
     window.__doopCaptureCleanup?.()
     const host = document.createElement('div')
@@ -39,9 +99,10 @@
         const height = Math.max(1, Math.ceil(mode === 'page' ? document.documentElement.scrollHeight : rect.height))
         if (!Number.isInteger(width) || !Number.isInteger(height) || width > 30000 || height > 100000)
           throw new Error('Capture dimensions are too large. Select a smaller section.')
+        const baseline = createBaseline()
         let count = 0
         const forbidden = /^(SCRIPT|STYLE|LINK|META|BASE|IFRAME|OBJECT|EMBED|NOSCRIPT|TEMPLATE|AUDIO|VIDEO)$/
-        const copy = (source) => {
+        const copy = (source, parentStyle) => {
           if (source.nodeType === Node.TEXT_NODE) return document.createTextNode(source.textContent)
           if (!(source instanceof Element) || source === host || forbidden.test(source.tagName)) return null
           if (++count > 12000) throw new Error('Page is too complex. Capture a smaller section.')
@@ -76,7 +137,10 @@
               target.removeAttribute(attr.name)
           }
           const style = target.style
+          const own = new Map()
           for (const prop of computed) {
+            /* computed values already have the variables filled in */
+            if (prop.startsWith('--')) continue
             if (
               [
                 '-webkit-user-modify',
@@ -88,7 +152,9 @@
               ].includes(prop)
             )
               continue
-            style.setProperty(prop, computed.getPropertyValue(prop))
+            const value = computed.getPropertyValue(prop)
+            own.set(prop, value)
+            if (!isImplied(prop, value, source, computed, parentStyle, baseline)) style.setProperty(prop, value)
           }
           style.setProperty('animation', 'none')
           style.setProperty('transition', 'none')
@@ -107,12 +173,13 @@
             target.textContent = ''
           } else
             for (const child of source.childNodes) {
-              const cloned = copy(child)
+              const cloned = copy(child, own)
               if (cloned) target.append(cloned)
             }
           return target
         }
-        const clone = copy(root)
+        const clone = copy(root, baseline?.of('div'))
+        baseline?.remove()
         if (!clone) throw new Error('This section cannot be captured.')
         clone.style.margin = '0'
         clone.style.position = 'relative'

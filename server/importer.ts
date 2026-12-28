@@ -1,3 +1,4 @@
+import type { HTTPResponse, Page } from 'puppeteer-core'
 import { openIsolatedPage } from './screenshot.ts'
 import {
   contextDevConfigured,
@@ -38,9 +39,16 @@ const VIEWPORT_WIDTH = 1280
 const MAX_HEIGHT = 6000
 const MAX_PREVIEW_HEIGHT = 4000
 const MAX_PREVIEW_TEXT_CHARS = 6000
+/** A passive snapshot whose picture carries less than this share of the live
+ *  page's detail (JPEG bytes at equal size and quality) lost real content. */
+const POOR_SNAPSHOT_RATIO = 0.6
 const MAX_SITEMAPS = 12
 const DISCOVERY_CONCURRENCY = 6
 const MAX_CSS_IMPORTS = 16
+/** How long a page may take to go quiet. Past it the import keeps what is on
+ *  screen; the walk, the stylesheets and the preview still have to fit in the
+ *  minute an MCP client waits for a tool call. */
+const NAVIGATION_TIMEOUT_MS = 22_000
 export const MAX_SITE_PAGES = 100
 
 const IMPORT_CSP = [
@@ -410,36 +418,73 @@ const CSS_OVERSIZED_MESSAGE = `This page's stylesheets are larger than Doop's ${
 const CSS_PRUNED_OVERSIZED_MESSAGE = `This page needs more than Doop's ${MAX_IMPORT_CSS_BYTES / 1_000_000} MB CSS import limit even after unused styles are removed`
 const CSS_UNREACHABLE_MESSAGE = 'The webpage HTML was captured, but one or more stylesheets could not be fully loaded'
 
+interface LoadedSheet {
+  url: string
+  css: string
+}
+
+/** Keep the stylesheets the page itself loads. Asking the site for them again
+ *  from outside the page is wasted traffic, and many CDNs refuse it. Keyed by
+ *  every URL of a redirect chain; the sheet's own URL is the last one. */
+function collectLoadedSheets(page: Page): (url: string) => Promise<LoadedSheet | undefined> {
+  const loaded = new Map<string, Promise<LoadedSheet | undefined>>()
+  page.on('response', (response: HTTPResponse) => {
+    const request = response.request()
+    if (request.resourceType() !== 'stylesheet' || !response.ok()) return
+    const sheet = response.text().then(
+      (css) => ({ url: response.url(), css }),
+      () => undefined, // body already evicted: fetchCss downloads it
+    )
+    for (const hop of [...request.redirectChain(), request]) loaded.set(hop.url(), sheet)
+  })
+  return async (url) => loaded.get(url)
+}
+
+interface CssSource {
+  /** A sheet the captured page already loaded, if it did. */
+  loaded?: (url: string) => Promise<LoadedSheet | undefined>
+  /** Leave out an @import that cannot be loaded instead of failing the sheet:
+   *  right for a live page, which was itself rendered without it. */
+  skipMissingImports?: boolean
+}
+
 /** Fetch a stylesheet within the bytes still available for the page's CSS,
  *  resolve depth-1 @imports against the same budget, absolutize its url() refs.
  *  Fetching stops at the first failure: the import cannot succeed anyway, and
  *  the budget bounds how much an untrusted host can make us download. */
-async function fetchCss(sheetUrl: string, budget: number, depth = 0): Promise<CapturedCss> {
+async function fetchCss(sheetUrl: string, budget: number, source: CssSource = {}, depth = 0): Promise<CapturedCss> {
   if (depth > 1) return UNREACHABLE
   let url: URL
   let res: Response | undefined
   let css: string
   try {
     url = parsePublicHttpUrl(sheetUrl)
-    for (let redirects = 0; redirects <= 5; redirects++) {
-      res = await fetchPinnedPublicUrl(url, {
-        redirect: 'manual',
-        headers: { 'user-agent': UA, accept: 'text/css,*/*;q=0.1' },
-        signal: AbortSignal.timeout(10_000),
-      })
-      if (res.status < 300 || res.status >= 400) break
-      const location = res.headers.get('location')
-      if (!location) return UNREACHABLE
-      url = parsePublicHttpUrl(new URL(location, url).href)
-      res = undefined
+    const loaded = await source.loaded?.(url.href)
+    if (loaded) {
+      if (Buffer.byteLength(loaded.css) > budget) return OVERSIZED
+      url = parsePublicHttpUrl(loaded.url)
+      css = loaded.css
+    } else {
+      for (let redirects = 0; redirects <= 5; redirects++) {
+        res = await fetchPinnedPublicUrl(url, {
+          redirect: 'manual',
+          headers: { 'user-agent': UA, accept: 'text/css,*/*;q=0.1' },
+          signal: AbortSignal.timeout(10_000),
+        })
+        if (res.status < 300 || res.status >= 400) break
+        const location = res.headers.get('location')
+        if (!location) return UNREACHABLE
+        url = parsePublicHttpUrl(new URL(location, url).href)
+        res = undefined
+      }
+      if (!res?.ok) return UNREACHABLE
+      if (res.headers.get('cf-mitigated')?.toLowerCase() === 'challenge') return UNREACHABLE
+      const contentType = res.headers.get('content-type') ?? ''
+      if (contentType && !/text\/css|text\/plain|application\/octet-stream/i.test(contentType)) return UNREACHABLE
+      const bounded = await readTextBounded(res, budget)
+      if (bounded === null) return OVERSIZED
+      css = bounded
     }
-    if (!res?.ok) return UNREACHABLE
-    if (res.headers.get('cf-mitigated')?.toLowerCase() === 'challenge') return UNREACHABLE
-    const contentType = res.headers.get('content-type') ?? ''
-    if (contentType && !/text\/css|text\/plain|application\/octet-stream/i.test(contentType)) return UNREACHABLE
-    const bounded = await readTextBounded(res, budget)
-    if (bounded === null) return OVERSIZED
-    css = bounded
   } catch {
     return UNREACHABLE
   }
@@ -449,14 +494,18 @@ async function fetchCss(sheetUrl: string, budget: number, depth = 0): Promise<Ca
     if (index >= MAX_CSS_IMPORTS) return UNREACHABLE
     let child: CapturedCss
     try {
-      child = await fetchCss(new URL(m[1] ?? '', url).href, budget - Buffer.byteLength(css), depth + 1)
+      child = await fetchCss(new URL(m[1] ?? '', url).href, budget - Buffer.byteLength(css), source, depth + 1)
     } catch {
       child = UNREACHABLE
     }
-    if (!child.ok) return child
+    if (!child.ok) {
+      if (!source.skipMissingImports || child.reason === 'oversized') return child
+      child = { ok: true, css: '' }
+    }
+    const { css: childCss } = child
     /* Inline the import rather than leave it active in the snapshot for a
        later browser to fetch. */
-    css = css.replace(m[0], () => child.css)
+    css = css.replace(m[0], () => childCss)
     if (Buffer.byteLength(css) > budget) return OVERSIZED
   }
   /* relative url(...) inside the sheet must resolve against the SHEET's URL,
@@ -476,10 +525,15 @@ export interface ImportedPage {
   width: number
   height: number
   html: string
+  /** What the snapshot may be missing, in plain words for the agent. */
+  notes?: string[]
   /** Optional bounded visual/text result for agent-facing imports. The normal
    *  UI importer omits this so multi-page imports do not retain many images. */
   preview?: {
     screenshot: Buffer
+    /** The live page before its scripts were removed, only when the snapshot
+     *  came out visibly poorer: the agent needs it to see the real design. */
+    liveScreenshot?: Buffer
     finalUrl: string
     description: string
     text: string
@@ -505,6 +559,15 @@ export function importedPageSource(html: string): string | undefined {
   }
 }
 
+async function capturePreview(page: Page, pageHeight: number): Promise<Buffer> {
+  const height = Math.min(Math.max(pageHeight, 400), MAX_PREVIEW_HEIGHT)
+  /* Puppeteer hands back a Uint8Array, whose toString ignores 'base64'
+     and joins the bytes with commas: callers need a real Buffer. */
+  return Buffer.from(
+    await page.screenshot({ type: 'jpeg', quality: 80, clip: { x: 0, y: 0, width: VIEWPORT_WIDTH, height } }),
+  )
+}
+
 export async function importPage(rawUrl: string, options: { includePreview?: boolean } = {}): Promise<ImportedPage> {
   const requestedUrl = normalizeImportUrl(rawUrl)
   let contextCapture: ContextWebsiteHtml | undefined
@@ -512,6 +575,8 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
   else await assertPublicNetworkUrl(requestedUrl)
   const isolated = await openIsolatedPage()
   const { page } = isolated
+  const notes: string[] = []
+  let liveShot: Buffer | undefined
   let captureOpen = true
   const releaseCapture = async () => {
     if (!captureOpen) return
@@ -522,6 +587,7 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
     await guardPublicPageRequests(page)
     await page.setViewport({ width: VIEWPORT_WIDTH, height: 900 })
     await page.setUserAgent(UA)
+    const cssSource: CssSource = contextCapture ? {} : { loaded: collectLoadedSheets(page), skipMissingImports: true }
     if (contextCapture) {
       /* Context already ran the site's JavaScript. Do not execute scripts a
          second time when laying out its returned DOM for the editable frame. */
@@ -535,7 +601,16 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
         throw new WebsiteCaptureUnavailableError('Context.dev returned HTML that Doop could not render')
       }
     } else {
-      await navigateWebsitePage(page, requestedUrl.href, { waitUntil: 'networkidle2', timeout: 30_000 })
+      await navigateWebsitePage(
+        page,
+        requestedUrl.href,
+        { waitUntil: 'networkidle2', timeout: NAVIGATION_TIMEOUT_MS },
+        {
+          tolerateTimeout: true,
+          onTimeout: () =>
+            notes.push('The site was still loading when it was captured: check the screenshot for missing parts.'),
+        },
+      )
       /* redirects can land somewhere private — re-check where Chromium landed */
       await assertPublicNetworkUrl(page.url())
     }
@@ -546,7 +621,7 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
        code — and never fire the timers this walk awaits, so the evaluate
        promise would hang until Chromium collects it and the import fails. */
     if (!contextCapture) {
-      await page.evaluate(async () => {
+      const walk = page.evaluate(async () => {
         /* the window isn't always the scroller — app-shell pages scroll an
          overflow container. Walk the tallest scrollables too. */
         const scrollables: (Element | null)[] = [document.scrollingElement]
@@ -573,11 +648,47 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
         }
         window.scrollTo(0, 0)
         await new Promise((r) => setTimeout(r, 400))
+        return document.documentElement.scrollHeight
       })
+      /* the walk only wakes lazy content: a page that navigates under it (a
+         language redirect, a client-side router) is still worth capturing */
+      const walkedHeight = await walk.catch(() => undefined)
       await new Promise((r) => setTimeout(r, 600)) // late layout/lazy paint
+      if (options.includePreview) {
+        /* only a reference picture: the snapshot does not depend on it */
+        liveShot = await capturePreview(page, walkedHeight ?? MAX_PREVIEW_HEIGHT).catch(() => undefined)
+      }
     }
 
-    const snap = await page.evaluate((maxHeight: number) => {
+    const takeSnapshot = (maxHeight: number) => {
+      /* A canvas serialises empty. Keep what it shows as a picture: whole
+         sites (design prototypes, maps, charts) draw everything in one. */
+      let pictureChars = 0
+      for (const canvas of document.querySelectorAll('canvas')) {
+        const box = canvas.getBoundingClientRect()
+        if (box.width < 40 || box.height < 40 || !canvas.width || !canvas.height) continue
+        try {
+          const scale = Math.min(1, 1600 / canvas.width, 2400 / canvas.height)
+          const copy = document.createElement('canvas')
+          copy.width = Math.max(1, Math.round(canvas.width * scale))
+          copy.height = Math.max(1, Math.round(canvas.height * scale))
+          copy.getContext('2d')?.drawImage(canvas, 0, 0, copy.width, copy.height)
+          const src = copy.toDataURL('image/webp', 0.85)
+          if (pictureChars + src.length > 1_000_000) continue
+          pictureChars += src.length
+          const picture = document.createElement('img')
+          for (const attr of Array.from(canvas.attributes)) {
+            if (attr.name !== 'width' && attr.name !== 'height') picture.setAttribute(attr.name, attr.value)
+          }
+          picture.alt = canvas.getAttribute('aria-label') ?? ''
+          picture.src = src
+          picture.style.width = `${canvas.offsetWidth}px`
+          picture.style.height = `${canvas.offsetHeight}px`
+          canvas.replaceWith(picture)
+        } catch {
+          /* drawn from another origin without permission: unreadable */
+        }
+      }
       for (const el of document.querySelectorAll(
         'script, noscript, iframe, frame, frameset, object, embed, applet, portal, fencedframe',
       ))
@@ -617,17 +728,31 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
         height: Math.min(Math.max(document.documentElement.scrollHeight, 400), maxHeight),
         html: document.documentElement.outerHTML,
       }
-    }, MAX_HEIGHT)
+    }
+    const snap = await page.evaluate(takeSnapshot, MAX_HEIGHT).catch(async (error: unknown) => {
+      if (contextCapture) throw error
+      /* navigated mid-capture: the page it landed on is the one to keep */
+      await new Promise((r) => setTimeout(r, 2_000))
+      await assertPublicNetworkUrl(page.url())
+      return page.evaluate(takeSnapshot, MAX_HEIGHT)
+    })
 
     let css = ''
+    let missingSheets = 0
     for (const sheet of snap.sheets) {
-      const captured = await fetchCss(sheet, MAX_IMPORT_CSS_FETCH_BYTES - Buffer.byteLength(css))
+      const captured = await fetchCss(sheet, MAX_IMPORT_CSS_FETCH_BYTES - Buffer.byteLength(css), cssSource)
       if (!captured.ok) {
+        /* The live page was rendered with the sheets it could load; one it
+           could not is no reason to lose it. With none, it is unstyled. */
+        if (!contextCapture && captured.reason === 'unreachable' && ++missingSheets < snap.sheets.length) continue
         throw new WebsiteCaptureUnavailableError(
           captured.reason === 'oversized' ? CSS_OVERSIZED_MESSAGE : CSS_UNREACHABLE_MESSAGE,
         )
       }
       css += captured.css + '\n'
+    }
+    if (missingSheets) {
+      notes.push(`${missingSheets} of ${snap.sheets.length} stylesheets could not be loaded: some styling may be off.`)
     }
     let html = snap.html
     if (css.trim()) {
@@ -712,18 +837,16 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
           throw new WebsiteCaptureUnavailableError('The acquired webpage rendered empty')
         }
         renderedHeight = Math.min(Math.max(info.pageHeight, 400), MAX_HEIGHT)
-        const shotHeight = Math.min(Math.max(info.pageHeight, 400), MAX_PREVIEW_HEIGHT)
-        /* Puppeteer hands back a Uint8Array, whose toString ignores 'base64'
-           and joins the bytes with commas: callers need a real Buffer. */
-        const screenshot = Buffer.from(
-          await previewPage.screenshot({
-            type: 'jpeg',
-            quality: 80,
-            clip: { x: 0, y: 0, width: VIEWPORT_WIDTH, height: shotHeight },
-          }),
-        )
+        const screenshot = await capturePreview(previewPage, info.pageHeight)
+        const poor = liveShot && screenshot.byteLength < liveShot.byteLength * POOR_SNAPSHOT_RATIO
+        if (poor) {
+          notes.push(
+            'The editable snapshot lost content that the site draws with scripts. The second image is the live page: use it as the visual reference.',
+          )
+        }
         preview = {
           screenshot,
+          ...(poor ? { liveScreenshot: liveShot } : {}),
           finalUrl,
           description: info.description || contextCapture?.description || '',
           text: info.text.slice(0, MAX_PREVIEW_TEXT_CHARS),
@@ -744,11 +867,13 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
       width: VIEWPORT_WIDTH,
       height: Math.round(renderedHeight),
       html,
+      ...(notes.length ? { notes } : {}),
       ...(preview ? { preview } : {}),
     }
   } catch (error) {
     if (error instanceof WebsiteCaptureUnavailableError) throw error
-    throw new WebsiteCaptureUnavailableError('Doop could not finish rendering the webpage HTML')
+    console.warn(`[import] ${requestedUrl.hostname} failed: ${error instanceof Error ? error.message : String(error)}`)
+    throw new WebsiteCaptureUnavailableError('Doop could not finish rendering the webpage HTML', { cause: error })
   } finally {
     await releaseCapture()
   }
