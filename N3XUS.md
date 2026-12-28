@@ -20,6 +20,10 @@ cumprir a AGPL (o código da versão que roda em https://design.n3xus.dev fica a
 - Trilha da porta (`src/components/Trilha.tsx`, padrão do Together): "Bossa.exe" de TH.ONE (N3XUS Audio) a 30%
   por um ganho do Web Audio (no iPhone o `volume` não muda), começa sozinha ou no primeiro toque, botão de
   pausar e some em 2,5 s na passagem. Arquivos `public/porta/bossa.webm|m4a` e `capa.avif|jpg`.
+- Captura de site por link (`server/importer.ts`, `server/website.ts`): página que respondeu mas não para de
+  carregar é aproveitada, CSS que o site só entrega ao navegador é reaproveitado ou pulado com aviso, e quando a
+  cópia sai bem mais pobre que o site vai junto uma foto da página real. Desafio de robô (Cloudflare) continua
+  sendo recusa: o caminho é a extensão `chrome-extension/`, que captura no navegador de quem pediu.
 
 ## Atualizar a partir do upstream
 

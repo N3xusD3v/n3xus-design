@@ -116,6 +116,27 @@ describe('website automated-access detection', () => {
     ).rejects.toThrow('did not finish loading')
   })
 
+  it('keeps a page that answered but never went quiet, and reports the timeout', async () => {
+    const onTimeout = vi.fn()
+    const harness = pageHarness(async () => {
+      harness.emitResponse(response(200, {}, { frame: harness.mainFrame }))
+      throw new TimeoutError('navigation timeout')
+    })
+    const options = { waitUntil: 'networkidle2', timeout: 100 } as const
+
+    await expect(
+      navigateWebsitePage(harness.page, 'https://example.com', options, { tolerateTimeout: true, onTimeout }),
+    ).resolves.not.toBeNull()
+    expect(onTimeout).toHaveBeenCalledOnce()
+
+    const silent = pageHarness(async () => {
+      throw new TimeoutError('navigation timeout')
+    })
+    await expect(
+      navigateWebsitePage(silent.page, 'https://example.com', options, { tolerateTimeout: true }),
+    ).rejects.toThrow('did not finish loading')
+  })
+
   it('turns other navigation failures into an actionable automated-access error', async () => {
     const harness = pageHarness(async () => {
       throw new Error('net::ERR_CONNECTION_RESET')
